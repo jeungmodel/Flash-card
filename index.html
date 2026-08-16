@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>単語帳 · 플래시카드</title>
+<meta name="description" content="언어 공부용 플래시카드 앱" />
+
+<link rel="manifest" href="/manifest.json" />
+<meta name="theme-color" content="#1F3A5F" />
+
+<!-- iOS home screen support -->
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="単語帳" />
+
+<!-- Android / general -->
+<link rel="icon" href="/icons/icon-192.png" />
+
+<style>
+  html, body, #root { margin: 0; padding: 0; min-height: 100%; }
+  body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+    "lucide-react": "https://esm.sh/lucide-react@0.383.0?external=react"
+  }
+}
+</script>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+<script type="text/babel" data-type="module" data-presets="react">
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star } from "lucide-react";
+
+
+// ---------- storage helpers ----------
+// v2 스키마: { rooms: [ { id, name, decks: [...] } ] }  — 방(주제)별로 덱을 나눠서 저장
+const STORAGE_KEY = "jp-flashcards-data-v2";
+const OLD_STORAGE_KEY = "jp-flashcards-data-v1";
+
+async function loadData() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.rooms)) return parsed;
+    }
+  } catch (e) {
+    // key not found or error — try migrating old data
+  }
+  // 이전 버전(방 개념 없이 덱만 있던 시절) 데이터 마이그레이션
+  try {
+    const old = localStorage.getItem(OLD_STORAGE_KEY);
+    if (old) {
+      const oldParsed = JSON.parse(old);
+      if (oldParsed && Array.isArray(oldParsed.decks) && oldParsed.decks.length > 0) {
+        const migrated = { rooms: [{ id: uid(), name: "日本語 単語帳", decks: oldParsed.decks }] };
+        await saveData(migrated);
+        return migrated;
+      }
+    }
+  } catch (e) {
+    // no old data either
+  }
+  return { rooms: [] };
+}
+
+async function saveData(data) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (e) {
+    console.error("저장 실패", e);
+  }
+}
+
+// ---------- id + parsing helpers ----------
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+// Format: "1/ 앞내용(여러 줄 가능) ... 마지막 슬래시 뒤 = 뒷내용"
+// 새 번호(숫자 + /)가 나오는 줄에서 새 카드 시작. 그 사이 내용은 뭐가 오든 상관없이
+// 블록 안에서 '마지막 /' 기준으로 앞/뒤를 나눈다.
+function parseNumberedFormat(text) {
+  const trimmed = text.trim();
+  const blocks = trimmed.split(/\n(?=\s*\d+\s*\/)/);
+  const cards = [];
+  let skipped = 0;
+  for (const block of blocks) {
+    const m = block.match(/^\s*\d+\s*\/\s*([\s\S]*)$/);
+    if (!m) { skipped++; continue; }
+    const content = m[1];
+    const lastSlash = content.lastIndexOf("/");
+    if (lastSlash === -1) { skipped++; continue; }
+    const front = content.slice(0, lastSlash).trim();
+    const back = content.slice(lastSlash + 1).trim();
+    if (front && back) cards.push({ id: uid(), front, back, known: 0, fav: false });
+    else skipped++;
+  }
+  return { cards, skipped };
+}
+
+// 구버전 형식 fallback: 한 줄에 "앞 - 뒤" / 탭 / | 등으로 구분된 리스트
+function parseSimpleList(text) {
+  const lines = text.split("\n");
+  const cards = [];
+  let skipped = 0;
+  const delimiters = ["\t", " - ", " – ", "|", " : ", "="];
+  for (let raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    let front = null, back = null;
+    for (const d of delimiters) {
+      const idx = line.indexOf(d);
+      if (idx > -1) {
+        front = line.slice(0, idx).trim();
+        back = line.slice(idx + d.length).trim();
+        break;
+      }
+    }
+    if (front && back) {
+      cards.push({ id: uid(), front, back, known: 0, fav: false });
+    } else {
+      skipped++;
+    }
+  }
+  return { cards, skipped };
+}
+
+function parseImportText(text) {
+  const trimmed = text.trim();
+  // 텍스트가 "숫자/" 로 시작하면 번호 형식으로 처리
+  if (/^\s*\d+\s*\//.test(trimmed)) {
+    return parseNumberedFormat(trimmed);
+  }
+  return parseSimpleList(text);
+}
+
+function shuffleArr(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// 글자 수에 따라 카드 안에 들어가도록 폰트 크기를 자동으로 줄여준다
+function fitFontSize(text, { max, min, base }) {
+  const len = (text || "").replace(/\s/g, "").length;
+  if (len <= base) return max;
+  const over = len - base;
+  const size = max - over * 0.6;
+  return Math.max(min, Math.round(size));
+}
+
+// ---------- fonts ----------
+function useFonts() {
+  useEffect(() => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://fonts.googleapis.com/css2?family=Zen+Old+Mincho:wght@400;600&family=Noto+Sans+KR:wght@300;400;500;700&display=swap";
+    document.head.appendChild(link);
+    return () => document.head.removeChild(link);
+  }, []);
+}
+
+// ---------- shared style tokens ----------
+const COLORS = {
+  paper: "#EFEAE0",
+  paperDim: "#E6E0D2",
+  ink: "#2B2B28",
+  inkSoft: "#5B564C",
+  indigo: "#1F3A5F",
+  indigoDeep: "#16293F",
+  vermillion: "#B33A3A",
+  grid: "#D8D2C2",
+};
+
+const globalCSS = `
+  .jpfc-root {
+    font-family: 'Noto Sans KR', sans-serif;
+    background: ${COLORS.paper};
+    color: ${COLORS.ink};
+    min-height: 100vh;
+    width: 100%;
+    background-image:
+      repeating-linear-gradient(0deg, transparent, transparent 27px, ${COLORS.grid}55 27px, ${COLORS.grid}55 28px),
+      repeating-linear-gradient(90deg, transparent, transparent 27px, ${COLORS.grid}55 27px, ${COLORS.grid}55 28px);
+    background-attachment: local;
+  }
+  .jpfc-jp { font-family: 'Zen Old Mincho', serif; }
+  .jpfc-btn {
+    font-family: 'Noto Sans KR', sans-serif;
+    border: none;
+    cursor: pointer;
+    transition: transform .12s ease, opacity .12s ease;
+  }
+  .jpfc-btn:active { transform: scale(0.96); }
+  .jpfc-card-flip {
+    transform-style: preserve-3d;
+    transition: transform .5s cubic-bezier(.4,.2,.2,1);
+  }
+  .jpfc-card-face {
+    backface-visibility: hidden;
+  }
+  .jpfc-card-back {
+    transform: rotateY(180deg);
+  }
+  .jpfc-stamp {
+    animation: stampIn .35s cubic-bezier(.2,1.4,.4,1);
+  }
+  @keyframes stampIn {
+    0% { opacity: 0; transform: scale(2) rotate(-12deg); }
+    60% { opacity: 1; }
+    100% { opacity: 1; transform: scale(1) rotate(-12deg); }
+  }
+  .jpfc-fade-in { animation: fadeIn .25s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px);} to { opacity:1; transform:translateY(0);} }
+  .jpfc-scrollbar::-webkit-scrollbar { width: 6px; }
+  .jpfc-scrollbar::-webkit-scrollbar-thumb { background: ${COLORS.grid}; border-radius: 3px; }
+`;
+
+// ---------- Header ----------
+function Header({ title, onBack, onTitleClick, right }) {
+  const titleStyle = {
+    fontFamily: "'Zen Old Mincho', serif", fontSize: 20, fontWeight: 600,
+    color: COLORS.indigoDeep, margin: 0, letterSpacing: "0.02em",
+    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+  };
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", justifyContent: "space-between",
+      padding: "18px 20px", position: "sticky", top: 0, zIndex: 10,
+      background: `${COLORS.paper}EE`, backdropFilter: "blur(6px)",
+      borderBottom: `1px solid ${COLORS.grid}`,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        {onBack && (
+          <button className="jpfc-btn" onClick={onBack} style={{
+            background: "none", color: COLORS.indigo, display: "flex", alignItems: "center",
+            padding: 4,
+          }}>
+            <ChevronLeft size={22} />
+          </button>
+        )}
+        {onTitleClick ? (
+          <button className="jpfc-btn" onClick={onTitleClick} style={{ background: "none", padding: 0, textAlign: "left", minWidth: 0 }}>
+            <h1 style={titleStyle}>{title}</h1>
+          </button>
+        ) : (
+          <h1 style={titleStyle}>{title}</h1>
+        )}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+// ---------- Rooms: subject picker (일본어, 영어, ...) ----------
+function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom }) {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [confirmId, setConfirmId] = useState(null);
+
+  const submit = () => {
+    const n = name.trim();
+    if (!n) return;
+    onCreateRoom(n);
+    setName("");
+    setCreating(false);
+  };
+
+  return (
+    <div className="jpfc-root">
+      <Header title="単語帳" />
+      <div style={{ padding: "8px 20px 100px", maxWidth: 520, margin: "0 auto" }}>
+        <p style={{ color: COLORS.inkSoft, fontSize: 13, margin: "6px 0 20px", lineHeight: 1.6 }}>
+          공부하는 언어나 과목별로 방을 나눠서 관리하세요. 일본어, 영어 등 원하는 만큼 만들 수 있어요.
+        </p>
+
+        {rooms.length === 0 && !creating && (
+          <div className="jpfc-fade-in" style={{
+            textAlign: "center", padding: "60px 20px", color: COLORS.inkSoft,
+          }}>
+            <div className="jpfc-jp" style={{ fontSize: 34, color: COLORS.grid, marginBottom: 12 }}>空</div>
+            <p style={{ fontSize: 14, margin: 0 }}>아직 방이 없어요. 첫 방을 만들어보세요.</p>
+          </div>
+        )}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {rooms.map((r) => {
+            const deckCount = r.decks.length;
+            const cardCount = r.decks.reduce((s, d) => s + d.cards.length, 0);
+            return (
+              <div key={r.id} className="jpfc-fade-in" style={{
+                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`,
+                borderRadius: 4, padding: "14px 16px", position: "relative",
+                boxShadow: "0 1px 0 rgba(0,0,0,0.03)",
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <button
+                    className="jpfc-btn"
+                    onClick={() => onOpenRoom(r.id)}
+                    style={{ background: "none", textAlign: "left", flex: 1, padding: 0 }}
+                  >
+                    <div className="jpfc-jp" style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep, marginBottom: 4 }}>{r.name}</div>
+                    <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
+                      덱 {deckCount}개 · 카드 {cardCount}장
+                    </div>
+                  </button>
+                  {confirmId === r.id ? (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button className="jpfc-btn" onClick={() => { onDeleteRoom(r.id); setConfirmId(null); }}
+                        style={{ background: COLORS.vermillion, color: "#fff", borderRadius: 3, padding: "5px 8px", fontSize: 12 }}>삭제</button>
+                      <button className="jpfc-btn" onClick={() => setConfirmId(null)}
+                        style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 4px" }}>취소</button>
+                    </div>
+                  ) : (
+                    <button className="jpfc-btn" onClick={() => setConfirmId(r.id)}
+                      style={{ background: "none", color: COLORS.grid, padding: 4 }}>
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {creating ? (
+          <div className="jpfc-fade-in" style={{
+            marginTop: 14, background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`,
+            borderRadius: 4, padding: 12, display: "flex", gap: 8,
+          }}>
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setCreating(false); }}
+              placeholder="예: 日本語, English, 중국어..."
+              style={{
+                flex: 1, border: "none", background: "none", outline: "none",
+                fontSize: 14, color: COLORS.ink, fontFamily: "'Noto Sans KR', sans-serif",
+              }}
+            />
+            <button className="jpfc-btn" onClick={submit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 10px" }}>
+              <Check size={16} />
+            </button>
+            <button className="jpfc-btn" onClick={() => setCreating(false)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}>
+              <X size={16} />
+            </button>
+          </div>
+        ) : (
+          <button className="jpfc-btn" onClick={() => setCreating(true)} style={{
+            marginTop: 14, width: "100%", background: "none", border: `1px dashed ${COLORS.indigo}88`,
+            borderRadius: 4, padding: "13px", color: COLORS.indigo, fontSize: 14,
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          }}>
+            <Plus size={16} /> 새 방 만들기
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Home: deck list within a room ----------
+function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck }) {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [confirmId, setConfirmId] = useState(null);
+
+  const submit = () => {
+    const n = name.trim();
+    if (!n) return;
+    onCreateDeck(n);
+    setName("");
+    setCreating(false);
+  };
+
+  return (
+    <div className="jpfc-root">
+      <Header title={room.name} onBack={onBack} onTitleClick={onBack} />
+      <div style={{ padding: "8px 20px 100px", maxWidth: 520, margin: "0 auto" }}>
+        <p style={{ color: COLORS.inkSoft, fontSize: 13, margin: "6px 0 20px", lineHeight: 1.6 }}>
+          제미나이에서 뽑은 단어 리스트를 붙여넣고, 카드로 만들어 연습해보세요.
+        </p>
+
+        {decks.length === 0 && !creating && (
+          <div className="jpfc-fade-in" style={{
+            textAlign: "center", padding: "60px 20px", color: COLORS.inkSoft,
+          }}>
+            <div className="jpfc-jp" style={{ fontSize: 34, color: COLORS.grid, marginBottom: 12 }}>空</div>
+            <p style={{ fontSize: 14, margin: 0 }}>아직 덱이 없어요. 첫 덱을 만들어보세요.</p>
+          </div>
+        )}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {decks.map((d) => {
+            const masteredCount = d.cards.filter(c => c.known >= 2).length;
+            return (
+              <div key={d.id} className="jpfc-fade-in" style={{
+                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`,
+                borderRadius: 4, padding: "14px 16px", position: "relative",
+                boxShadow: "0 1px 0 rgba(0,0,0,0.03)",
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                  <button
+                    className="jpfc-btn"
+                    onClick={() => onOpenDeck(d.id)}
+                    style={{ background: "none", textAlign: "left", flex: 1, padding: 0 }}
+                  >
+                    <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.ink, marginBottom: 4 }}>{d.name}</div>
+                    <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
+                      카드 {d.cards.length}장 · 마스터 {masteredCount}장
+                    </div>
+                  </button>
+                  {confirmId === d.id ? (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button className="jpfc-btn" onClick={() => { onDeleteDeck(d.id); setConfirmId(null); }}
+                        style={{ background: COLORS.vermillion, color: "#fff", borderRadius: 3, padding: "5px 8px", fontSize: 12 }}>삭제</button>
+                      <button className="jpfc-btn" onClick={() => setConfirmId(null)}
+                        style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 4px" }}>취소</button>
+                    </div>
+                  ) : (
+                    <button className="jpfc-btn" onClick={() => setConfirmId(d.id)}
+                      style={{ background: "none", color: COLORS.grid, padding: 4 }}>
+                      <Trash2 size={16} />
+                    </button>
+                  )}
+                </div>
+                {d.cards.length > 0 && (
+                  <div style={{ marginTop: 10, height: 3, background: COLORS.grid, borderRadius: 2, overflow: "hidden" }}>
+                    <div style={{
+                      width: `${Math.round((masteredCount / d.cards.length) * 100)}%`,
+                      height: "100%", background: COLORS.indigo, transition: "width .3s ease",
+                    }} />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {creating ? (
+          <div className="jpfc-fade-in" style={{
+            marginTop: 14, background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`,
+            borderRadius: 4, padding: 12, display: "flex", gap: 8,
+          }}>
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setCreating(false); }}
+              placeholder="예: 1과 단어, 여행 회화..."
+              style={{
+                flex: 1, border: "none", background: "none", outline: "none",
+                fontSize: 14, color: COLORS.ink, fontFamily: "'Noto Sans KR', sans-serif",
+              }}
+            />
+            <button className="jpfc-btn" onClick={submit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 10px" }}>
+              <Check size={16} />
+            </button>
+            <button className="jpfc-btn" onClick={() => setCreating(false)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}>
+              <X size={16} />
+            </button>
+          </div>
+        ) : (
+          <button className="jpfc-btn" onClick={() => setCreating(true)} style={{
+            marginTop: 14, width: "100%", background: "none", border: `1px dashed ${COLORS.indigo}88`,
+            borderRadius: 4, padding: "13px", color: COLORS.indigo, fontSize: 14,
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          }}>
+            <Plus size={16} /> 새 덱 만들기
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Deck view: card list, import, add ----------
+function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
+  const [showImport, setShowImport] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importMsg, setImportMsg] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [newFront, setNewFront] = useState("");
+  const [newBack, setNewBack] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [editFront, setEditFront] = useState("");
+  const [editBack, setEditBack] = useState("");
+  const [filterFav, setFilterFav] = useState(false);
+
+  const toggleFav = (id) => {
+    onUpdateDeck({ ...deck, cards: deck.cards.map(c => c.id === id ? { ...c, fav: !c.fav } : c) });
+  };
+
+  const favCount = deck.cards.filter(c => c.fav).length;
+  const visibleCards = filterFav ? deck.cards.filter(c => c.fav) : deck.cards;
+
+  const doImport = () => {
+    const { cards, skipped } = parseImportText(importText);
+    if (cards.length === 0) {
+      setImportMsg("인식된 카드가 없어요. '단어 - 뜻' 또는 탭/줄바꿈으로 구분해서 붙여넣어 주세요.");
+      return;
+    }
+    onUpdateDeck({ ...deck, cards: [...deck.cards, ...cards] });
+    setImportMsg(`${cards.length}장 추가됨${skipped ? ` · ${skipped}줄 건너뜀` : ""}`);
+    setImportText("");
+    setTimeout(() => { setShowImport(false); setImportMsg(null); }, 1400);
+  };
+
+  const addCard = () => {
+    if (!newFront.trim() || !newBack.trim()) return;
+    onUpdateDeck({ ...deck, cards: [...deck.cards, { id: uid(), front: newFront.trim(), back: newBack.trim(), known: 0, fav: false }] });
+    setNewFront(""); setNewBack(""); setAdding(false);
+  };
+
+  const startEdit = (c) => { setEditingId(c.id); setEditFront(c.front); setEditBack(c.back); };
+  const saveEdit = () => {
+    onUpdateDeck({
+      ...deck,
+      cards: deck.cards.map(c => c.id === editingId ? { ...c, front: editFront.trim(), back: editBack.trim() } : c)
+    });
+    setEditingId(null);
+  };
+  const deleteCard = (id) => onUpdateDeck({ ...deck, cards: deck.cards.filter(c => c.id !== id) });
+
+  return (
+    <div className="jpfc-root">
+      <Header title={deck.name} onBack={onBack} />
+      <div style={{ padding: "8px 20px 110px", maxWidth: 520, margin: "0 auto" }}>
+        <div style={{ display: "flex", gap: 8, margin: "10px 0 18px" }}>
+          <button className="jpfc-btn" onClick={() => setShowImport(!showImport)} style={{
+            flex: 1, background: showImport ? COLORS.indigo : "none", color: showImport ? "#fff" : COLORS.indigo,
+            border: `1px solid ${COLORS.indigo}`, borderRadius: 4, padding: "10px", fontSize: 13,
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          }}>
+            <Import size={15} /> 리스트 붙여넣기
+          </button>
+          <button className="jpfc-btn" onClick={() => setAdding(!adding)} style={{
+            flex: 1, background: "none", color: COLORS.ink,
+            border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: "10px", fontSize: 13,
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          }}>
+            <Plus size={15} /> 직접 추가
+          </button>
+        </div>
+
+        {showImport && (
+          <div className="jpfc-fade-in" style={{
+            background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`, borderRadius: 4,
+            padding: 14, marginBottom: 16,
+          }}>
+            <p style={{ fontSize: 12, color: COLORS.inkSoft, margin: "0 0 8px", lineHeight: 1.6 }}>
+              <b>번호/ 내용... / 뒷내용</b> 형식으로 붙여넣어 주세요. 숫자+슬래시(예: 1/)가 나오면 새 카드로 인식하고,
+              그 블록 안 마지막 슬래시(/) 뒤가 뒷면이 돼요. 중간 줄바꿈이나 띄어쓰기는 신경 안 써도 돼요.
+            </p>
+            <textarea
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={"1/ こんにちは、何時に仕事が始まりますか。\n 콘니치와, 난지니 시고토가 하지마리마스카?/ 안녕하세요, 몇 시에 일 시작하나요?\n\n2/今日、体調はいかがですか。\n 쿄-, 타이쵸-와 이카가데스카?/오늘 몸은 좀 어떠세요?"}
+              rows={8}
+              style={{
+                width: "100%", boxSizing: "border-box", border: `1px solid ${COLORS.grid}`,
+                borderRadius: 3, padding: 10, fontSize: 13, fontFamily: "'Noto Sans KR', sans-serif",
+                resize: "vertical", outline: "none", background: "#fff",
+              }}
+            />
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10 }}>
+              <span style={{ fontSize: 12, color: importMsg ? COLORS.indigo : "transparent" }}>{importMsg || "."}</span>
+              <button className="jpfc-btn" onClick={doImport} style={{
+                background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "8px 16px", fontSize: 13,
+              }}>추가하기</button>
+            </div>
+          </div>
+        )}
+
+        {adding && (
+          <div className="jpfc-fade-in" style={{
+            background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4,
+            padding: 12, marginBottom: 16, display: "flex", flexDirection: "column", gap: 8,
+          }}>
+            <input value={newFront} onChange={(e) => setNewFront(e.target.value)} placeholder="앞면 (예: こんにちは)"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
+            <input value={newBack} onChange={(e) => setNewBack(e.target.value)} placeholder="뒷면 (예: 안녕하세요)"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
+            <button className="jpfc-btn" onClick={addCard} style={{
+              background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "8px", fontSize: 13,
+            }}>카드 추가</button>
+          </div>
+        )}
+
+        {deck.cards.length > 0 && (
+          <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+            <button className="jpfc-btn" onClick={() => onStartStudy(deck.id, false)} style={{
+              flex: 1, background: COLORS.vermillion, color: "#fff", border: "none",
+              borderRadius: 4, padding: "14px", fontSize: 15, fontWeight: 500,
+            }}>학습 시작 · {deck.cards.length}장</button>
+            {favCount > 0 && (
+              <button className="jpfc-btn" onClick={() => onStartStudy(deck.id, true)} style={{
+                flex: 1, background: "none", color: COLORS.vermillion, border: `1px solid ${COLORS.vermillion}`,
+                borderRadius: 4, padding: "14px", fontSize: 15, fontWeight: 500,
+                display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+              }}><Star size={15} fill={COLORS.vermillion} /> 즐겨찾기만 · {favCount}장</button>
+            )}
+          </div>
+        )}
+
+        {deck.cards.length > 0 && (
+          <div style={{ display: "flex", gap: 16, marginBottom: 10, borderBottom: `1px solid ${COLORS.grid}` }}>
+            <button className="jpfc-btn" onClick={() => setFilterFav(false)} style={{
+              background: "none", padding: "0 0 8px", fontSize: 13,
+              color: !filterFav ? COLORS.indigo : COLORS.inkSoft,
+              borderBottom: !filterFav ? `2px solid ${COLORS.indigo}` : "2px solid transparent",
+              marginBottom: -1,
+            }}>전체 {deck.cards.length}</button>
+            <button className="jpfc-btn" onClick={() => setFilterFav(true)} style={{
+              background: "none", padding: "0 0 8px", fontSize: 13,
+              color: filterFav ? COLORS.indigo : COLORS.inkSoft,
+              borderBottom: filterFav ? `2px solid ${COLORS.indigo}` : "2px solid transparent",
+              marginBottom: -1, display: "flex", alignItems: "center", gap: 4,
+            }}><Star size={12} fill={filterFav ? COLORS.indigo : "none"} /> 즐겨찾기 {favCount}</button>
+          </div>
+        )}
+
+        {filterFav && visibleCards.length === 0 && (
+          <p style={{ fontSize: 13, color: COLORS.inkSoft, textAlign: "center", padding: "30px 0" }}>
+            아직 즐겨찾기한 카드가 없어요. 카드 오른쪽 별 아이콘을 눌러보세요.
+          </p>
+        )}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {visibleCards.map((c) => (
+            <div key={c.id} style={{
+              background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: "10px 12px",
+            }}>
+              {editingId === c.id ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <input value={editFront} onChange={(e) => setEditFront(e.target.value)}
+                    style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 6, fontSize: 13, outline: "none" }} />
+                  <input value={editBack} onChange={(e) => setEditBack(e.target.value)}
+                    style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 6, fontSize: 13, outline: "none" }} />
+                  <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                    <button className="jpfc-btn" onClick={() => setEditingId(null)} style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 8px" }}>취소</button>
+                    <button className="jpfc-btn" onClick={saveEdit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, fontSize: 12, padding: "5px 10px" }}>저장</button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="jpfc-jp" style={{ fontSize: 15, color: COLORS.ink }}>{c.front}</div>
+                    <div style={{ fontSize: 12.5, color: COLORS.inkSoft, marginTop: 2 }}>{c.back}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 2, flexShrink: 0, alignItems: "center" }}>
+                    {c.known >= 2 && <span className="jpfc-jp" style={{ color: COLORS.vermillion, fontSize: 13, marginRight: 2 }}>済</span>}
+                    <button className="jpfc-btn" onClick={() => toggleFav(c.id)} style={{ background: "none", color: c.fav ? COLORS.vermillion : COLORS.grid, padding: 5 }}>
+                      <Star size={15} fill={c.fav ? COLORS.vermillion : "none"} />
+                    </button>
+                    <button className="jpfc-btn" onClick={() => startEdit(c)} style={{ background: "none", color: COLORS.inkSoft, padding: 5 }}><Pencil size={14} /></button>
+                    <button className="jpfc-btn" onClick={() => deleteCard(c.id)} style={{ background: "none", color: COLORS.grid, padding: 5 }}><Trash2 size={14} /></button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Study view ----------
+function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
+  const studyCards = favOnly ? deck.cards.filter(c => c.fav) : deck.cards;
+  const [queue, setQueue] = useState(() => shuffleArr(studyCards).map(c => c.id));
+  const [flipped, setFlipped] = useState(false);
+  const [doneCount, setDoneCount] = useState(0);
+  const [finished, setFinished] = useState(false);
+  const cardMap = useRef({});
+  deck.cards.forEach(c => { cardMap.current[c.id] = c; });
+
+  const total = studyCards.length;
+  const currentId = queue[0];
+  const current = currentId ? cardMap.current[currentId] : null;
+
+  const toggleFav = () => {
+    if (!current) return;
+    onUpdateDeck({ ...deck, cards: deck.cards.map(c => c.id === current.id ? { ...c, fav: !c.fav } : c) });
+  };
+
+  const applyKnownDelta = useCallback((id, delta) => {
+    onUpdateDeck({
+      ...deck,
+      cards: deck.cards.map(c => c.id === id ? { ...c, known: Math.max(0, Math.min(3, c.known + delta)) } : c)
+    });
+  }, [deck, onUpdateDeck]);
+
+  const handleAgain = () => {
+    if (!current) return;
+    applyKnownDelta(current.id, -1);
+    setQueue(q => [...q.slice(1), current.id]);
+    setFlipped(false);
+  };
+
+  const handleKnow = () => {
+    if (!current) return;
+    applyKnownDelta(current.id, 1);
+    setDoneCount(d => d + 1);
+    const rest = queue.slice(1);
+    if (rest.length === 0) setFinished(true);
+    setQueue(rest);
+    setFlipped(false);
+  };
+
+  const restart = () => {
+    setQueue(shuffleArr(studyCards).map(c => c.id));
+    setDoneCount(0);
+    setFinished(false);
+    setFlipped(false);
+  };
+
+  if (total === 0) {
+    return (
+      <div className="jpfc-root">
+        <Header title={deck.name} onBack={onBack} />
+        <div className="jpfc-fade-in" style={{ maxWidth: 380, margin: "60px auto", textAlign: "center", padding: "0 24px" }}>
+          <Star size={30} color={COLORS.grid} style={{ marginBottom: 12 }} />
+          <p style={{ fontSize: 14, color: COLORS.inkSoft, margin: 0 }}>즐겨찾기한 카드가 없어요.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (finished || !current) {
+    return (
+      <div className="jpfc-root">
+        <Header title={deck.name} onBack={onBack} />
+        <div className="jpfc-fade-in" style={{
+          maxWidth: 420, margin: "60px auto", textAlign: "center", padding: "0 24px",
+        }}>
+          <div className="jpfc-jp" style={{ fontSize: 46, color: COLORS.vermillion, marginBottom: 14 }}>完</div>
+          <p style={{ fontSize: 16, color: COLORS.ink, margin: "0 0 6px" }}>이번 세션 완료!</p>
+          <p style={{ fontSize: 13, color: COLORS.inkSoft, margin: "0 0 28px" }}>{total}장 모두 복습했어요.</p>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
+            <button className="jpfc-btn" onClick={restart} style={{
+              background: COLORS.indigo, color: "#fff", borderRadius: 4, padding: "11px 20px", fontSize: 14,
+              display: "flex", alignItems: "center", gap: 6,
+            }}><RotateCcw size={15} /> 다시 학습</button>
+            <button className="jpfc-btn" onClick={onBack} style={{
+              background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.ink,
+              borderRadius: 4, padding: "11px 20px", fontSize: 14,
+            }}>덱으로 돌아가기</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const progressPct = Math.round((doneCount / total) * 100);
+
+  return (
+    <div className="jpfc-root">
+      <Header title={favOnly ? `★ ${deck.name}` : deck.name} onBack={onBack} right={
+        <span style={{ fontSize: 12, color: COLORS.inkSoft }}>{doneCount}/{total}</span>
+      } />
+      <div style={{ height: 3, background: COLORS.grid }}>
+        <div style={{ width: `${progressPct}%`, height: "100%", background: COLORS.vermillion, transition: "width .3s ease" }} />
+      </div>
+
+      <div style={{ maxWidth: 460, margin: "0 auto", padding: "40px 24px 24px", display: "flex", flexDirection: "column", alignItems: "center" }}>
+        <div style={{ position: "relative", width: "100%", maxWidth: 360 }}>
+          <button
+            className="jpfc-btn"
+            onClick={(e) => { e.stopPropagation(); toggleFav(); }}
+            style={{
+              position: "absolute", top: -10, left: -10, zIndex: 2,
+              background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: "50%",
+              width: 34, height: 34, display: "flex", alignItems: "center", justifyContent: "center",
+              boxShadow: "0 2px 6px rgba(43,43,40,0.12)",
+            }}
+          >
+            <Star size={16} color={current.fav ? COLORS.vermillion : COLORS.grid} fill={current.fav ? COLORS.vermillion : "none"} />
+          </button>
+        <div
+          onClick={() => setFlipped(f => !f)}
+          style={{ perspective: 1200, width: "100%", maxWidth: 360, minHeight: 240, cursor: "pointer" }}
+        >
+          <div className="jpfc-card-flip" style={{
+            position: "relative", width: "100%", minHeight: 240,
+            transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
+          }}>
+            {/* front */}
+            <div className="jpfc-card-face jpfc-scrollbar" style={{
+              position: "absolute", inset: 0, background: "#FBF9F4",
+              border: `1px solid ${COLORS.grid}`, borderRadius: 6,
+              display: "flex", alignItems: "center", justifyContent: "center",
+              boxShadow: "0 4px 16px rgba(43,43,40,0.08)", padding: 20,
+              overflowY: "auto",
+            }}>
+              <span
+                className="jpfc-jp"
+                style={{
+                  fontSize: fitFontSize(current.front, { max: 32, min: 14, base: 8 }),
+                  lineHeight: 1.5, textAlign: "center", color: COLORS.ink,
+                  wordBreak: "keep-all", whiteSpace: "pre-wrap",
+                }}
+              >{current.front}</span>
+              {current.known >= 2 && (
+                <div className="jpfc-jp jpfc-stamp" style={{
+                  position: "absolute", top: 12, right: 14, fontSize: 15, color: COLORS.vermillion,
+                  border: `1.5px solid ${COLORS.vermillion}`, borderRadius: "50%", width: 30, height: 30,
+                  display: "flex", alignItems: "center", justifyContent: "center", opacity: 0.75,
+                  transform: "rotate(-10deg)",
+                }}>済</div>
+              )}
+            </div>
+            {/* back */}
+            <div className="jpfc-card-face jpfc-card-back jpfc-scrollbar" style={{
+              position: "absolute", inset: 0, background: COLORS.indigoDeep, color: "#F2EEE4",
+              borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center",
+              boxShadow: "0 4px 16px rgba(43,43,40,0.15)", padding: 20,
+              overflowY: "auto",
+            }}>
+              <span style={{
+                fontSize: fitFontSize(current.back, { max: 20, min: 13, base: 14 }),
+                lineHeight: 1.55, textAlign: "center", fontWeight: 500,
+                wordBreak: "keep-all", whiteSpace: "pre-wrap",
+              }}>{current.back}</span>
+            </div>
+          </div>
+        </div>
+        </div>
+
+        <p style={{ fontSize: 12, color: COLORS.inkSoft, margin: "16px 0 22px" }}>
+          {flipped ? "뜻이 보여요 · 아래에서 선택하세요" : "카드를 탭해서 뜻 보기"}
+        </p>
+
+        <div style={{ display: "flex", gap: 12, width: "100%", maxWidth: 360 }}>
+          <button className="jpfc-btn" onClick={handleAgain} style={{
+            flex: 1, background: "none", border: `1px solid ${COLORS.indigo}`, color: COLORS.indigo,
+            borderRadius: 4, padding: "13px", fontSize: 14,
+          }}>다시 볼게요</button>
+          <button className="jpfc-btn" onClick={handleKnow} style={{
+            flex: 1, background: COLORS.vermillion, border: "none", color: "#fff",
+            borderRadius: 4, padding: "13px", fontSize: 14,
+          }}>외웠어요</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------- App root ----------
+export default function App() {
+  useFonts();
+  const [loading, setLoading] = useState(true);
+  const [rooms, setRooms] = useState([]);
+  const [view, setView] = useState({ name: "rooms" });
+
+  useEffect(() => {
+    let mounted = true;
+    loadData().then((data) => {
+      if (mounted) {
+        setRooms(data.rooms || []);
+        setLoading(false);
+        // 방이 딱 하나면 바로 그 방으로 들어가기 (기존 사용자 흐름 유지)
+        if ((data.rooms || []).length === 1) {
+          setView({ name: "home", roomId: data.rooms[0].id });
+        }
+      }
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!loading) saveData({ rooms });
+  }, [rooms, loading]);
+
+  const createRoom = (name) => {
+    const newRoom = { id: uid(), name, decks: [] };
+    setRooms(rs => [...rs, newRoom]);
+    setView({ name: "home", roomId: newRoom.id });
+  };
+  const deleteRoom = (id) => setRooms(rs => rs.filter(r => r.id !== id));
+
+  const createDeck = (roomId, name) => {
+    setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: [...r.decks, { id: uid(), name, cards: [] }] } : r));
+  };
+  const deleteDeck = (roomId, deckId) => {
+    setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: r.decks.filter(d => d.id !== deckId) } : r));
+  };
+  const updateDeck = (roomId, updated) => {
+    setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: r.decks.map(d => d.id === updated.id ? updated : d) } : r));
+  };
+
+  if (loading) {
+    return (
+      <div className="jpfc-root" style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh" }}>
+        <style>{globalCSS}</style>
+        <span className="jpfc-jp" style={{ color: COLORS.grid, fontSize: 26 }}>読み込み中…</span>
+      </div>
+    );
+  }
+
+  const activeRoom = view.roomId ? rooms.find(r => r.id === view.roomId) : null;
+  const activeDeck = activeRoom && view.deckId ? activeRoom.decks.find(d => d.id === view.deckId) : null;
+
+  return (
+    <>
+      <style>{globalCSS}</style>
+      {view.name === "rooms" && (
+        <RoomsView
+          rooms={rooms}
+          onOpenRoom={(id) => setView({ name: "home", roomId: id })}
+          onCreateRoom={createRoom}
+          onDeleteRoom={deleteRoom}
+        />
+      )}
+      {view.name === "home" && activeRoom && (
+        <HomeView
+          room={activeRoom}
+          decks={activeRoom.decks}
+          onBack={() => setView({ name: "rooms" })}
+          onOpenDeck={(id) => setView({ name: "deck", roomId: activeRoom.id, deckId: id })}
+          onCreateDeck={(name) => createDeck(activeRoom.id, name)}
+          onDeleteDeck={(id) => deleteDeck(activeRoom.id, id)}
+        />
+      )}
+      {view.name === "deck" && activeRoom && activeDeck && (
+        <DeckView
+          deck={activeDeck}
+          onBack={() => setView({ name: "home", roomId: activeRoom.id })}
+          onUpdateDeck={(updated) => updateDeck(activeRoom.id, updated)}
+          onStartStudy={(id, favOnly) => setView({ name: "study", roomId: activeRoom.id, deckId: id, favOnly: !!favOnly })}
+        />
+      )}
+      {view.name === "study" && activeRoom && activeDeck && (
+        <StudyView
+          deck={activeDeck}
+          favOnly={view.favOnly}
+          onBack={() => setView({ name: "deck", roomId: activeRoom.id, deckId: activeDeck.id })}
+          onUpdateDeck={(updated) => updateDeck(activeRoom.id, updated)}
+        />
+      )}
+    </>
+  );
+}
+
+import { createRoot } from "react-dom/client";
+createRoot(document.getElementById("root")).render(<App />);
+</script>
+
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
+</script>
+</body>
+</html>
