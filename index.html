@@ -39,7 +39,7 @@
 <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
 <script type="text/babel" data-type="module" data-presets="react">
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info } from "lucide-react";
+import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical } from "lucide-react";
 
 
 // ---------- storage helpers ----------
@@ -212,6 +212,7 @@ const COLORS = {
   indigo: "#1F3A5F",
   indigoDeep: "#16293F",
   vermillion: "#B33A3A",
+  moss: "#5C7A5E",
   grid: "#D8D2C2",
 };
 
@@ -260,7 +261,7 @@ const globalCSS = `
 `;
 
 // ---------- Header ----------
-function Header({ title, onBack, onTitleClick, right }) {
+function Header({ title, onBack, onTitleClick, right, accent }) {
   const titleStyle = {
     fontFamily: "'Zen Old Mincho', serif", fontSize: 20, fontWeight: 600,
     color: COLORS.indigoDeep, margin: 0, letterSpacing: "0.02em",
@@ -271,7 +272,7 @@ function Header({ title, onBack, onTitleClick, right }) {
       display: "flex", alignItems: "center", justifyContent: "space-between",
       padding: "18px 20px", position: "sticky", top: 0, zIndex: 10,
       background: `${COLORS.paper}EE`, backdropFilter: "blur(6px)",
-      borderBottom: `1px solid ${COLORS.grid}`,
+      borderBottom: accent ? `3px solid ${accent}` : `1px solid ${COLORS.grid}`,
     }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
         {onBack && (
@@ -295,11 +296,50 @@ function Header({ title, onBack, onTitleClick, right }) {
   );
 }
 
+// ---------- Confirm dialog (방/덱 삭제처럼 되돌릴 수 없는 작업에 사용) ----------
+function ConfirmDialog({ title, message, confirmLabel = "삭제", onConfirm, onCancel }) {
+  return (
+    <div
+      onClick={onCancel}
+      style={{
+        position: "fixed", inset: 0, background: "rgba(20,20,18,0.5)",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        padding: 24, zIndex: 60,
+      }}
+    >
+      <div
+        className="jpfc-fade-in"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 8,
+          padding: 20, maxWidth: 340, width: "100%",
+          boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
+        }}
+      >
+        <p style={{ fontSize: 15, fontWeight: 600, color: COLORS.ink, margin: "0 0 8px" }}>{title}</p>
+        <p style={{ fontSize: 13, color: COLORS.inkSoft, margin: "0 0 18px", lineHeight: 1.6 }}>{message}</p>
+        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          <button className="jpfc-btn" onClick={onCancel} style={{
+            background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.ink,
+            borderRadius: 4, padding: "8px 14px", fontSize: 13,
+          }}>취소</button>
+          <button className="jpfc-btn" onClick={onConfirm} style={{
+            background: COLORS.vermillion, color: "#fff", border: "none",
+            borderRadius: 4, padding: "8px 14px", fontSize: 13,
+          }}>{confirmLabel}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ---------- Rooms: subject picker (일본어, 영어, ...) ----------
-function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom }) {
+function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [confirmId, setConfirmId] = useState(null);
+  const [confirmRoom, setConfirmRoom] = useState(null);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameValue, setRenameValue] = useState("");
 
   const submit = () => {
     const n = name.trim();
@@ -309,9 +349,16 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom }) {
     setCreating(false);
   };
 
+  const startRename = (r) => { setRenamingId(r.id); setRenameValue(r.name); };
+  const saveRename = () => {
+    const n = renameValue.trim();
+    if (n) onRenameRoom(renamingId, n);
+    setRenamingId(null);
+  };
+
   return (
     <div className="jpfc-root">
-      <Header title="単語帳" />
+      <Header title="単語帳" accent={COLORS.indigo} />
       <div style={{ padding: "8px 20px 100px", maxWidth: 520, margin: "0 auto" }}>
         <p style={{ color: COLORS.inkSoft, fontSize: 13, margin: "6px 0 20px", lineHeight: 1.6 }}>
           공부하는 언어나 과목별로 방을 나눠서 관리하세요. 일본어, 영어 등 원하는 만큼 만들 수 있어요.
@@ -332,35 +379,52 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom }) {
             const cardCount = r.decks.reduce((s, d) => s + d.cards.length, 0);
             return (
               <div key={r.id} className="jpfc-fade-in" style={{
-                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`,
+                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderLeft: `4px solid ${COLORS.indigo}`,
                 borderRadius: 4, padding: "14px 16px", position: "relative",
                 boxShadow: "0 1px 0 rgba(0,0,0,0.03)",
               }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                  <button
-                    className="jpfc-btn"
-                    onClick={() => onOpenRoom(r.id)}
-                    style={{ background: "none", textAlign: "left", flex: 1, padding: 0 }}
-                  >
-                    <div className="jpfc-jp" style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep, marginBottom: 4 }}>{r.name}</div>
-                    <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
-                      덱 {deckCount}개 · 카드 {cardCount}장
-                    </div>
-                  </button>
-                  {confirmId === r.id ? (
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button className="jpfc-btn" onClick={() => { onDeleteRoom(r.id); setConfirmId(null); }}
-                        style={{ background: COLORS.vermillion, color: "#fff", borderRadius: 3, padding: "5px 8px", fontSize: 12 }}>삭제</button>
-                      <button className="jpfc-btn" onClick={() => setConfirmId(null)}
-                        style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 4px" }}>취소</button>
-                    </div>
-                  ) : (
-                    <button className="jpfc-btn" onClick={() => setConfirmId(r.id)}
-                      style={{ background: "none", color: COLORS.grid, padding: 4 }}>
-                      <Trash2 size={16} />
+                {renamingId === r.id ? (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input
+                      autoFocus
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") saveRename(); if (e.key === "Escape") setRenamingId(null); }}
+                      style={{
+                        flex: 1, border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: "6px 8px",
+                        fontSize: 15, fontFamily: "'Noto Sans KR', sans-serif", outline: "none",
+                      }}
+                    />
+                    <button className="jpfc-btn" onClick={saveRename} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 8px" }}><Check size={15} /></button>
+                    <button className="jpfc-btn" onClick={() => setRenamingId(null)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}><X size={15} /></button>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                    <button
+                      className="jpfc-btn"
+                      onClick={() => onOpenRoom(r.id)}
+                      style={{ background: "none", textAlign: "left", flex: 1, padding: 0, display: "flex", alignItems: "center", gap: 8 }}
+                    >
+                      <BookOpen size={18} color={COLORS.indigo} style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="jpfc-jp" style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep, marginBottom: 4 }}>{r.name}</div>
+                        <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
+                          덱 {deckCount}개 · 카드 {cardCount}장
+                        </div>
+                      </div>
                     </button>
-                  )}
-                </div>
+                    <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                      <button className="jpfc-btn" onClick={() => startRename(r)}
+                        style={{ background: "none", color: COLORS.inkSoft, padding: 5 }}>
+                        <Pencil size={15} />
+                      </button>
+                      <button className="jpfc-btn" onClick={() => setConfirmRoom(r)}
+                        style={{ background: "none", color: COLORS.grid, padding: 5 }}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -399,15 +463,73 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom }) {
           </button>
         )}
       </div>
+
+      {confirmRoom && (
+        <ConfirmDialog
+          title={`"${confirmRoom.name}" 방을 삭제할까요?`}
+          message="이 방에 있는 모든 덱과 카드가 함께 삭제되고, 되돌릴 수 없어요."
+          onCancel={() => setConfirmRoom(null)}
+          onConfirm={() => { onDeleteRoom(confirmRoom.id); setConfirmRoom(null); }}
+        />
+      )}
     </div>
   );
 }
 
 // ---------- Home: deck list within a room ----------
-function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck }) {
+// ---------- Home: deck list within a room ----------
+function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck, onRenameDeck, onReorderDecks }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [confirmId, setConfirmId] = useState(null);
+  const [confirmDeck, setConfirmDeck] = useState(null);
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameValue, setRenameValue] = useState("");
+
+  // ---- 드래그로 순서 바꾸기 ----
+  const [orderIds, setOrderIds] = useState(decks.map(d => d.id));
+  const [dragId, setDragId] = useState(null);
+  const itemRefs = useRef({});
+  const dragInfo = useRef({ rects: [] });
+
+  useEffect(() => {
+    if (!dragId) setOrderIds(decks.map(d => d.id));
+  }, [decks, dragId]);
+
+  const orderedDecks = orderIds.map(id => decks.find(d => d.id === id)).filter(Boolean);
+
+  const handleDragStart = (e, id) => {
+    const rects = orderIds.map(oid => {
+      const el = itemRefs.current[oid];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { id: oid, centerY: (r.top + r.bottom) / 2 };
+    }).filter(Boolean);
+    dragInfo.current = { rects };
+    setDragId(id);
+    try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
+  };
+
+  const handleDragMove = (e) => {
+    if (!dragId) return;
+    const y = e.clientY;
+    const rects = dragInfo.current.rects;
+    let targetIndex = rects.findIndex(r => y < r.centerY);
+    if (targetIndex === -1) targetIndex = rects.length - 1;
+    setOrderIds(prev => {
+      const curIndex = prev.indexOf(dragId);
+      if (curIndex === -1 || curIndex === targetIndex) return prev;
+      const next = [...prev];
+      next.splice(curIndex, 1);
+      next.splice(targetIndex, 0, dragId);
+      return next;
+    });
+  };
+
+  const handleDragEnd = () => {
+    if (!dragId) return;
+    setDragId(null);
+    onReorderDecks(orderIds);
+  };
 
   const submit = () => {
     const n = name.trim();
@@ -417,9 +539,16 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck 
     setCreating(false);
   };
 
+  const startRename = (d) => { setRenamingId(d.id); setRenameValue(d.name); };
+  const saveRename = () => {
+    const n = renameValue.trim();
+    if (n) onRenameDeck(renamingId, n);
+    setRenamingId(null);
+  };
+
   return (
     <div className="jpfc-root">
-      <Header title={room.name} onBack={onBack} onTitleClick={onBack} />
+      <Header title={room.name} onBack={onBack} onTitleClick={onBack} accent={COLORS.moss} />
       <div style={{ padding: "8px 20px 100px", maxWidth: 520, margin: "0 auto" }}>
         <p style={{ color: COLORS.inkSoft, fontSize: 13, margin: "6px 0 20px", lineHeight: 1.6 }}>
           제미나이에서 뽑은 단어 리스트를 붙여넣고, 카드로 만들어 연습해보세요.
@@ -435,44 +564,79 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck 
         )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {decks.map((d) => {
+          {orderedDecks.map((d) => {
             const masteredCount = d.cards.filter(c => c.known >= 2).length;
+            const isDragging = dragId === d.id;
             return (
-              <div key={d.id} className="jpfc-fade-in" style={{
-                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`,
-                borderRadius: 4, padding: "14px 16px", position: "relative",
-                boxShadow: "0 1px 0 rgba(0,0,0,0.03)",
-              }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                  <button
-                    className="jpfc-btn"
-                    onClick={() => onOpenDeck(d.id)}
-                    style={{ background: "none", textAlign: "left", flex: 1, padding: 0 }}
-                  >
-                    <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.ink, marginBottom: 4 }}>{d.name}</div>
-                    <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
-                      카드 {d.cards.length}장 · 마스터 {masteredCount}장
-                    </div>
-                  </button>
-                  {confirmId === d.id ? (
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button className="jpfc-btn" onClick={() => { onDeleteDeck(d.id); setConfirmId(null); }}
-                        style={{ background: COLORS.vermillion, color: "#fff", borderRadius: 3, padding: "5px 8px", fontSize: 12 }}>삭제</button>
-                      <button className="jpfc-btn" onClick={() => setConfirmId(null)}
-                        style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 4px" }}>취소</button>
-                    </div>
-                  ) : (
-                    <button className="jpfc-btn" onClick={() => setConfirmId(d.id)}
-                      style={{ background: "none", color: COLORS.grid, padding: 4 }}>
-                      <Trash2 size={16} />
+              <div key={d.id}
+                ref={(el) => { itemRefs.current[d.id] = el; }}
+                className={isDragging ? "" : "jpfc-fade-in"}
+                style={{
+                  background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderLeft: `4px solid ${COLORS.moss}`,
+                  borderRadius: 4, padding: "14px 16px 14px 10px", position: "relative",
+                  boxShadow: isDragging ? "0 6px 18px rgba(43,43,40,0.18)" : "0 1px 0 rgba(0,0,0,0.03)",
+                  opacity: isDragging ? 0.95 : 1, zIndex: isDragging ? 5 : 1,
+                  touchAction: isDragging ? "none" : "auto",
+                }}>
+                {renamingId === d.id ? (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input
+                      autoFocus
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") saveRename(); if (e.key === "Escape") setRenamingId(null); }}
+                      style={{
+                        flex: 1, border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: "6px 8px",
+                        fontSize: 14, fontFamily: "'Noto Sans KR', sans-serif", outline: "none",
+                      }}
+                    />
+                    <button className="jpfc-btn" onClick={saveRename} style={{ background: COLORS.moss, color: "#fff", borderRadius: 3, padding: "6px 8px" }}><Check size={15} /></button>
+                    <button className="jpfc-btn" onClick={() => setRenamingId(null)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}><X size={15} /></button>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 4 }}>
+                    <button
+                      onPointerDown={(e) => handleDragStart(e, d.id)}
+                      onPointerMove={handleDragMove}
+                      onPointerUp={handleDragEnd}
+                      onPointerCancel={handleDragEnd}
+                      style={{
+                        background: "none", border: "none", color: COLORS.grid, padding: "4px 4px 4px 0",
+                        cursor: "grab", touchAction: "none", flexShrink: 0, display: "flex", alignItems: "center",
+                      }}
+                    >
+                      <GripVertical size={18} />
                     </button>
-                  )}
-                </div>
+                    <button
+                      className="jpfc-btn"
+                      onClick={() => onOpenDeck(d.id)}
+                      style={{ background: "none", textAlign: "left", flex: 1, padding: 0, display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}
+                    >
+                      <Layers size={17} color={COLORS.moss} style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.ink, marginBottom: 4 }}>{d.name}</div>
+                        <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
+                          카드 {d.cards.length}장 · 마스터 {masteredCount}장
+                        </div>
+                      </div>
+                    </button>
+                    <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                      <button className="jpfc-btn" onClick={() => startRename(d)}
+                        style={{ background: "none", color: COLORS.inkSoft, padding: 5 }}>
+                        <Pencil size={15} />
+                      </button>
+                      <button className="jpfc-btn" onClick={() => setConfirmDeck(d)}
+                        style={{ background: "none", color: COLORS.grid, padding: 5 }}>
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {d.cards.length > 0 && (
-                  <div style={{ marginTop: 10, height: 3, background: COLORS.grid, borderRadius: 2, overflow: "hidden" }}>
+                  <div style={{ marginTop: 10, marginLeft: 26, height: 3, background: COLORS.grid, borderRadius: 2, overflow: "hidden" }}>
                     <div style={{
                       width: `${Math.round((masteredCount / d.cards.length) * 100)}%`,
-                      height: "100%", background: COLORS.indigo, transition: "width .3s ease",
+                      height: "100%", background: COLORS.moss, transition: "width .3s ease",
                     }} />
                   </div>
                 )}
@@ -514,6 +678,15 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck 
           </button>
         )}
       </div>
+
+      {confirmDeck && (
+        <ConfirmDialog
+          title={`"${confirmDeck.name}" 덱을 삭제할까요?`}
+          message="이 덱에 있는 모든 카드가 함께 삭제되고, 되돌릴 수 없어요."
+          onCancel={() => setConfirmDeck(null)}
+          onConfirm={() => { onDeleteDeck(confirmDeck.id); setConfirmDeck(null); }}
+        />
+      )}
     </div>
   );
 }
@@ -1015,12 +1188,25 @@ export default function App() {
     setView({ name: "home", roomId: newRoom.id });
   };
   const deleteRoom = (id) => setRooms(rs => rs.filter(r => r.id !== id));
+  const renameRoom = (id, name) => setRooms(rs => rs.map(r => r.id === id ? { ...r, name } : r));
 
   const createDeck = (roomId, name) => {
     setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: [...r.decks, { id: uid(), name, cards: [] }] } : r));
   };
   const deleteDeck = (roomId, deckId) => {
     setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: r.decks.filter(d => d.id !== deckId) } : r));
+  };
+  const renameDeck = (roomId, deckId, name) => {
+    setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: r.decks.map(d => d.id === deckId ? { ...d, name } : d) } : r));
+  };
+  const reorderDecks = (roomId, orderedIds) => {
+    setRooms(rs => rs.map(r => {
+      if (r.id !== roomId) return r;
+      const byId = Object.fromEntries(r.decks.map(d => [d.id, d]));
+      const reordered = orderedIds.map(id => byId[id]).filter(Boolean);
+      const missing = r.decks.filter(d => !orderedIds.includes(d.id));
+      return { ...r, decks: [...reordered, ...missing] };
+    }));
   };
   const updateDeck = (roomId, updated) => {
     setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: r.decks.map(d => d.id === updated.id ? updated : d) } : r));
@@ -1047,6 +1233,7 @@ export default function App() {
           onOpenRoom={(id) => setView({ name: "home", roomId: id })}
           onCreateRoom={createRoom}
           onDeleteRoom={deleteRoom}
+          onRenameRoom={renameRoom}
         />
       )}
       {view.name === "home" && activeRoom && (
@@ -1057,6 +1244,8 @@ export default function App() {
           onOpenDeck={(id) => setView({ name: "deck", roomId: activeRoom.id, deckId: id })}
           onCreateDeck={(name) => createDeck(activeRoom.id, name)}
           onDeleteDeck={(id) => deleteDeck(activeRoom.id, id)}
+          onRenameDeck={(id, name) => renameDeck(activeRoom.id, id, name)}
+          onReorderDecks={(ids) => reorderDecks(activeRoom.id, ids)}
         />
       )}
       {view.name === "deck" && activeRoom && activeDeck && (
