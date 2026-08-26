@@ -77,9 +77,25 @@ async function loadData() {
 async function saveData(data) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    return true;
   } catch (e) {
     console.error("저장 실패", e);
+    return false;
   }
+}
+
+// 브라우저 저장 공간(localStorage) 사용량 추정 — 이 사이트 오리진에 저장된 모든 키 기준
+const STORAGE_LIMIT_BYTES = 5 * 1024 * 1024; // 브라우저마다 다르지만 보수적으로 5MB 가정
+function getStorageUsageBytes() {
+  let total = 0;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || "";
+      total += (k ? k.length : 0) + v.length;
+    }
+  } catch (e) {}
+  return total * 2; // UTF-16 문자당 약 2바이트로 추정
 }
 
 // ---------- id + parsing helpers ----------
@@ -965,6 +981,9 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [rooms, setRooms] = useState([]);
   const [view, setView] = useState({ name: "rooms" });
+  const [storagePct, setStoragePct] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [warnDismissed, setWarnDismissed] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -982,7 +1001,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!loading) saveData({ rooms });
+    if (!loading) {
+      saveData({ rooms }).then((ok) => setSaveFailed(!ok));
+      const pct = Math.round((getStorageUsageBytes() / STORAGE_LIMIT_BYTES) * 100);
+      setStoragePct(pct);
+      if (pct < 80) setWarnDismissed(false); // 여유 생기면 다음 번 경고는 다시 뜨도록
+    }
   }, [rooms, loading]);
 
   const createRoom = (name) => {
@@ -1050,6 +1074,36 @@ export default function App() {
           onBack={() => setView({ name: "deck", roomId: activeRoom.id, deckId: activeDeck.id })}
           onUpdateDeck={(updated) => updateDeck(activeRoom.id, updated)}
         />
+      )}
+
+      {saveFailed && (
+        <div style={{
+          position: "fixed", left: 16, right: 16, bottom: 16, zIndex: 100,
+          background: COLORS.vermillion, color: "#fff", borderRadius: 6,
+          padding: "12px 14px", fontSize: 12.5, lineHeight: 1.5,
+          display: "flex", alignItems: "flex-start", gap: 8,
+          boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
+        }}>
+          <span style={{ flex: 1 }}>
+            ⚠️ 저장 공간이 가득 차서 방금 변경사항이 저장되지 않았어요. 카드를 좀 지우거나 백업 후 정리해야 계속 저장할 수 있어요.
+          </span>
+        </div>
+      )}
+      {!saveFailed && storagePct >= 80 && !warnDismissed && (
+        <div style={{
+          position: "fixed", left: 16, right: 16, bottom: 16, zIndex: 100,
+          background: COLORS.indigoDeep, color: "#F2EEE4", borderRadius: 6,
+          padding: "12px 14px", fontSize: 12.5, lineHeight: 1.5,
+          display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8,
+          boxShadow: "0 4px 16px rgba(0,0,0,0.2)",
+        }}>
+          <span style={{ flex: 1 }}>
+            ⚠️ 저장 공간이 {storagePct}% 찼어요. 계속 늘어나면 저장이 안 될 수 있으니 슬슬 정리나 백업을 고려해보세요.
+          </span>
+          <button className="jpfc-btn" onClick={() => setWarnDismissed(true)} style={{ background: "none", color: "#F2EEE4", padding: 2, flexShrink: 0 }}>
+            <X size={16} />
+          </button>
+        </div>
       )}
     </>
   );
