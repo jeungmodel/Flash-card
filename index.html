@@ -489,7 +489,11 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
   const [orderIds, setOrderIds] = useState(decks.map(d => d.id));
   const [dragId, setDragId] = useState(null);
   const itemRefs = useRef({});
-  const dragInfo = useRef({ rects: [] });
+  const orderIdsRef = useRef(orderIds);
+  orderIdsRef.current = orderIds;
+  const dragIdRef = useRef(null);
+  const rafRef = useRef(null);
+  const pendingYRef = useRef(null);
 
   useEffect(() => {
     if (!dragId) setOrderIds(decks.map(d => d.id));
@@ -497,38 +501,54 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
 
   const orderedDecks = orderIds.map(id => decks.find(d => d.id === id)).filter(Boolean);
 
-  const handleDragStart = (e, id) => {
-    const rects = orderIds.map(oid => {
+  const computeTargetIndex = (y) => {
+    const rects = orderIdsRef.current.map((oid) => {
       const el = itemRefs.current[oid];
       if (!el) return null;
       const r = el.getBoundingClientRect();
       return { id: oid, centerY: (r.top + r.bottom) / 2 };
     }).filter(Boolean);
-    dragInfo.current = { rects };
+    let idx = rects.findIndex(r => y < r.centerY);
+    if (idx === -1) idx = rects.length - 1;
+    return idx;
+  };
+
+  const handleDragStart = (e, id) => {
+    e.preventDefault();
+    dragIdRef.current = id;
     setDragId(id);
-    try { e.target.setPointerCapture(e.pointerId); } catch (err) {}
+    document.body.style.touchAction = "none";
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
   };
 
   const handleDragMove = (e) => {
-    if (!dragId) return;
-    const y = e.clientY;
-    const rects = dragInfo.current.rects;
-    let targetIndex = rects.findIndex(r => y < r.centerY);
-    if (targetIndex === -1) targetIndex = rects.length - 1;
-    setOrderIds(prev => {
-      const curIndex = prev.indexOf(dragId);
-      if (curIndex === -1 || curIndex === targetIndex) return prev;
-      const next = [...prev];
-      next.splice(curIndex, 1);
-      next.splice(targetIndex, 0, dragId);
-      return next;
+    if (!dragIdRef.current) return;
+    e.preventDefault();
+    pendingYRef.current = e.clientY;
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const id = dragIdRef.current;
+      if (!id) return;
+      const targetIndex = computeTargetIndex(pendingYRef.current);
+      setOrderIds(prev => {
+        const curIndex = prev.indexOf(id);
+        if (curIndex === -1 || curIndex === targetIndex) return prev;
+        const next = [...prev];
+        next.splice(curIndex, 1);
+        next.splice(targetIndex, 0, id);
+        return next;
+      });
     });
   };
 
   const handleDragEnd = () => {
-    if (!dragId) return;
+    if (!dragIdRef.current) return;
+    dragIdRef.current = null;
     setDragId(null);
-    onReorderDecks(orderIds);
+    document.body.style.touchAction = "";
+    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    onReorderDecks(orderIdsRef.current);
   };
 
   const submit = () => {
@@ -601,8 +621,11 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
                       onPointerUp={handleDragEnd}
                       onPointerCancel={handleDragEnd}
                       style={{
-                        background: "none", border: "none", color: COLORS.grid, padding: "4px 4px 4px 0",
-                        cursor: "grab", touchAction: "none", flexShrink: 0, display: "flex", alignItems: "center",
+                        background: "none", border: "none", color: dragId === d.id ? COLORS.moss : COLORS.grid,
+                        padding: "8px 6px", margin: "-6px 0 -6px -4px",
+                        cursor: dragId === d.id ? "grabbing" : "grab", touchAction: "none",
+                        flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+                        minWidth: 32, minHeight: 32, WebkitUserSelect: "none", userSelect: "none",
                       }}
                     >
                       <GripVertical size={18} />
