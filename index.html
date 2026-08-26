@@ -719,19 +719,19 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
 
 // ---------- Study view ----------
 function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
-  const studyCards = favOnly ? deck.cards.filter(c => c.fav) : deck.cards;
-  const [queue, setQueue] = useState(() => shuffleArr(studyCards).map(c => c.id));
+  // 세션 시작 시점의 카드 순서를 그대로 고정 (원본 리스트 순서, 섞지 않음) — 스크러버로 위치 이동 가능하게
+  const [cardIds] = useState(() => (favOnly ? deck.cards.filter(c => c.fav) : deck.cards).map(c => c.id));
+  const [currentIndex, setCurrentIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [doneCount, setDoneCount] = useState(0);
-  const [finished, setFinished] = useState(false);
   const cardMap = useRef({});
   deck.cards.forEach(c => { cardMap.current[c.id] = c; });
 
-  const total = studyCards.length;
-  const currentId = queue[0];
+  const total = cardIds.length;
+  const finished = total > 0 && currentIndex >= total;
+  const currentId = cardIds[currentIndex];
   const current = currentId ? cardMap.current[currentId] : null;
   const [showDetail, setShowDetail] = useState(false);
-  useEffect(() => { setShowDetail(false); }, [currentId]);
+  useEffect(() => { setShowDetail(false); }, [currentIndex]);
 
   const toggleFav = () => {
     if (!current) return;
@@ -745,27 +745,27 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
     });
   }, [deck, onUpdateDeck]);
 
+  const jumpTo = (i) => {
+    setCurrentIndex(Math.max(0, Math.min(total - 1, i)));
+    setFlipped(false);
+  };
+
   const handleAgain = () => {
     if (!current) return;
     applyKnownDelta(current.id, -1);
-    setQueue(q => [...q.slice(1), current.id]);
+    setCurrentIndex(i => i + 1);
     setFlipped(false);
   };
 
   const handleKnow = () => {
     if (!current) return;
     applyKnownDelta(current.id, 1);
-    setDoneCount(d => d + 1);
-    const rest = queue.slice(1);
-    if (rest.length === 0) setFinished(true);
-    setQueue(rest);
+    setCurrentIndex(i => i + 1);
     setFlipped(false);
   };
 
   const restart = () => {
-    setQueue(shuffleArr(studyCards).map(c => c.id));
-    setDoneCount(0);
-    setFinished(false);
+    setCurrentIndex(0);
     setFlipped(false);
   };
 
@@ -806,15 +806,29 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
     );
   }
 
-  const progressPct = Math.round((doneCount / total) * 100);
+  const progressPct = total > 1 ? (currentIndex / (total - 1)) * 100 : 100;
 
   return (
     <div className="jpfc-root">
       <Header title={favOnly ? `★ ${deck.name}` : deck.name} onBack={onBack} right={
-        <span style={{ fontSize: 12, color: COLORS.inkSoft }}>{doneCount}/{total}</span>
+        <span style={{ fontSize: 12, color: COLORS.inkSoft }}>{currentIndex + 1}/{total}</span>
       } />
-      <div style={{ height: 3, background: COLORS.grid }}>
-        <div style={{ width: `${progressPct}%`, height: "100%", background: COLORS.vermillion, transition: "width .3s ease" }} />
+      <div style={{ position: "relative", height: 16, display: "flex", alignItems: "center" }}>
+        <div style={{ position: "absolute", left: 0, right: 0, height: 3, background: COLORS.grid }}>
+          <div style={{ width: `${progressPct}%`, height: "100%", background: COLORS.vermillion, transition: "width .15s ease" }} />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={Math.max(0, total - 1)}
+          step={1}
+          value={currentIndex}
+          onChange={(e) => jumpTo(Number(e.target.value))}
+          style={{
+            position: "absolute", left: 0, right: 0, width: "100%", height: 16,
+            margin: 0, opacity: 0, cursor: "pointer",
+          }}
+        />
       </div>
 
       <div style={{ maxWidth: 460, margin: "0 auto", padding: "40px 24px 24px", display: "flex", flexDirection: "column", alignItems: "center" }}>
