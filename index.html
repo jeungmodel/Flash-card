@@ -922,15 +922,15 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
               className="jpfc-fade-in"
               onClick={(e) => e.stopPropagation()}
               style={{
-                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 8,
-                padding: "20px 20px 18px", maxWidth: 380, width: "100%", maxHeight: "70vh",
+                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 10,
+                padding: "26px 28px 24px", maxWidth: 720, width: "100%", maxHeight: "80vh",
                 overflowY: "auto", boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: COLORS.indigoDeep }}>디테일 분석</span>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+                <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.indigoDeep }}>디테일 분석</span>
                 <button className="jpfc-btn" onClick={() => setShowDetail(false)} style={{ background: "none", color: COLORS.inkSoft, padding: 4 }}>
-                  <X size={18} />
+                  <X size={20} />
                 </button>
               </div>
               <p style={{ fontSize: 13.5, lineHeight: 1.7, color: COLORS.ink, margin: 0, whiteSpace: "pre-wrap" }}>
