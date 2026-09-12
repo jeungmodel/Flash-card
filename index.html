@@ -39,7 +39,7 @@
 <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
 <script type="text/babel" data-type="module" data-presets="react">
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical } from "lucide-react";
+import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical, Download, Upload } from "lucide-react";
 
 
 // ---------- storage helpers ----------
@@ -100,6 +100,113 @@ function getStorageUsageBytes() {
 
 // ---------- id + parsing helpers ----------
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+// ---------- 기기 간 동기화 (깃허브 레포를 중간 저장소로 사용) ----------
+const SYNC_KEY = "jp-flashcards-sync-v1";
+
+function loadSyncConfig() {
+  try {
+    const raw = localStorage.getItem(SYNC_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return null;
+}
+function persistSyncConfig(cfg) {
+  try { localStorage.setItem(SYNC_KEY, JSON.stringify(cfg)); } catch (e) {}
+}
+function removeSyncConfig() {
+  try { localStorage.removeItem(SYNC_KEY); } catch (e) {}
+}
+
+function b64EncodeUnicode(str) {
+  return btoa(unescape(encodeURIComponent(str)));
+}
+function b64DecodeUnicode(str) {
+  return decodeURIComponent(escape(atob(str.replace(/\n/g, ""))));
+}
+
+async function ghGetFile({ token, repo, path, branch }) {
+  const url = `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(branch || "main")}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+  });
+  if (res.status === 404) return { exists: false };
+  if (!res.ok) throw new Error(`읽기 실패 (${res.status}) — 토큰/저장소 이름을 확인해줘`);
+  const data = await res.json();
+  return { exists: true, sha: data.sha, content: b64DecodeUnicode(data.content) };
+}
+
+async function ghPutFile({ token, repo, path, branch, content, sha }) {
+  const url = `https://api.github.com/repos/${repo}/contents/${encodeURIComponent(path)}`;
+  const body = {
+    message: `단어장 동기화 · ${new Date().toISOString()}`,
+    content: b64EncodeUnicode(content),
+    branch: branch || "main",
+  };
+  if (sha) body.sha = sha;
+  const res = await fetch(url, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const t = await res.text().catch(() => "");
+    throw new Error(`쓰기 실패 (${res.status}) — 토큰 권한(Contents: Read/Write)이나 저장소 이름을 확인해줘. ${t.slice(0, 150)}`);
+  }
+  return res.json();
+}
+
+// ---------- 백업 내보내기/가져오기 (기기 간 데이터 이동용) ----------
+function exportBackupFile(rooms) {
+  const data = { rooms, exportedAt: new Date().toISOString(), app: "jp-flashcards" };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const stamp = new Date().toISOString().slice(0, 10);
+  a.download = `단어장_백업_${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// 이름이 같은 방/덱은 합치고, 카드는 앞뒤 내용이 같으면 중복 추가하지 않음
+function mergeImportedRooms(existingRooms, importedRooms) {
+  const rooms = existingRooms.map(r => ({ ...r, decks: r.decks.map(d => ({ ...d, cards: [...d.cards] })) }));
+  for (const ir of importedRooms) {
+    if (!ir || typeof ir.name !== "string") continue;
+    let room = rooms.find(r => r.name === ir.name);
+    if (!room) {
+      room = { id: uid(), name: ir.name, decks: [] };
+      rooms.push(room);
+    }
+    for (const idck of (ir.decks || [])) {
+      if (!idck || typeof idck.name !== "string") continue;
+      let deck = room.decks.find(d => d.name === idck.name);
+      if (!deck) {
+        deck = { id: uid(), name: idck.name, cards: [] };
+        room.decks.push(deck);
+      }
+      const existingKeys = new Set(deck.cards.map(c => `${c.front}\u0001${c.back}`));
+      for (const ic of (idck.cards || [])) {
+        if (!ic) continue;
+        const key = `${ic.front || ""}\u0001${ic.back || ""}`;
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        deck.cards.push({
+          id: uid(),
+          front: ic.front || "",
+          back: ic.back || "",
+          detail: ic.detail || "",
+          known: typeof ic.known === "number" ? ic.known : 0,
+          fav: !!ic.fav,
+        });
+      }
+    }
+  }
+  return rooms;
+}
 
 // 새 형식: "번호/ 앞면(한국어 뜻)// 뒷면(일본어+발음)/// 디테일 분석"
 // 구분자는 순서대로 /, //, /// 세 종류. 새 번호(숫자+/)가 나오는 줄에서 새 카드 시작.
@@ -333,13 +440,104 @@ function ConfirmDialog({ title, message, confirmLabel = "삭제", onConfirm, onC
   );
 }
 
-// ---------- Rooms: subject picker (일본어, 영어, ...) ----------
-function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom }) {
+// ---------- 동기화 설정/실행 패널 (깃허브 레포로 기기 간 데이터 전달) ----------
+function SyncPanel({ syncCfg, onSaveConfig, onClearConfig, onManualSync, syncing, syncStatus }) {
+  const [open, setOpen] = useState(false);
+  const [role, setRole] = useState(syncCfg ? syncCfg.role : "write");
+  const [token, setToken] = useState(syncCfg ? syncCfg.token : "");
+  const [repo, setRepo] = useState(syncCfg ? syncCfg.repo : "");
+  const [path, setPath] = useState(syncCfg ? syncCfg.path : "flashcards-sync.json");
+  const [branch, setBranch] = useState(syncCfg ? syncCfg.branch : "main");
+
+  const save = () => {
+    if (!token.trim() || !repo.trim()) return;
+    onSaveConfig({ role, token: token.trim(), repo: repo.trim(), path: (path || "flashcards-sync.json").trim(), branch: (branch || "main").trim() });
+  };
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <button className="jpfc-btn" onClick={() => setOpen(o => !o)} style={{
+        background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "4px 0",
+        textDecoration: "underline", textUnderlineOffset: 3,
+      }}>
+        {open ? "동기화 설정 닫기" : "☁️ 기기 간 동기화 설정"}
+      </button>
+
+      {open && (
+        <div className="jpfc-fade-in" style={{
+          marginTop: 8, background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: 14,
+        }}>
+          <p style={{ fontSize: 11.5, color: COLORS.inkSoft, margin: "0 0 10px", lineHeight: 1.6 }}>
+            깃허브 저장소를 중간 저장소로 써서 기기끼리 데이터를 전달해요. <b>메인 기기</b>(예: 아이패드)는 저장할 때마다 자동으로 올리고,
+            <b> 보기 전용 기기</b>(예: 폰)는 열 때마다 자동으로 최신 내용을 받아와요.
+          </p>
+
+          <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+            <button className="jpfc-btn" onClick={() => setRole("write")} style={{
+              flex: 1, padding: "8px", borderRadius: 4, fontSize: 12.5,
+              background: role === "write" ? COLORS.indigo : "none", color: role === "write" ? "#fff" : COLORS.ink,
+              border: `1px solid ${COLORS.indigo}`,
+            }}>이 기기 = 메인(쓰기)</button>
+            <button className="jpfc-btn" onClick={() => setRole("read")} style={{
+              flex: 1, padding: "8px", borderRadius: 4, fontSize: 12.5,
+              background: role === "read" ? COLORS.moss : "none", color: role === "read" ? "#fff" : COLORS.ink,
+              border: `1px solid ${COLORS.moss}`,
+            }}>이 기기 = 보기 전용</button>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="저장소 (예: jeungmodel/Flash-card)"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
+            <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="깃허브 개인 액세스 토큰 (Personal Access Token)" type="password"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
+            <div style={{ display: "flex", gap: 8 }}>
+              <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="파일 경로 (기본: flashcards-sync.json)"
+                style={{ flex: 1, border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
+              <input value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="브랜치 (기본: main)"
+                style={{ width: 100, border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+            <button className="jpfc-btn" onClick={save} style={{
+              flex: 1, background: COLORS.indigo, color: "#fff", border: "none", borderRadius: 4, padding: "9px", fontSize: 13,
+            }}>설정 저장</button>
+            {syncCfg && (
+              <button className="jpfc-btn" onClick={onClearConfig} style={{
+                background: "none", color: COLORS.vermillion, border: `1px solid ${COLORS.vermillion}`, borderRadius: 4, padding: "9px 12px", fontSize: 13,
+              }}>연결 해제</button>
+            )}
+          </div>
+
+          {syncCfg && (
+            <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${COLORS.grid}` }}>
+              <button className="jpfc-btn" onClick={onManualSync} disabled={syncing} style={{
+                width: "100%", background: "none", color: COLORS.ink, border: `1px solid ${COLORS.grid}`,
+                borderRadius: 4, padding: "9px", fontSize: 13, opacity: syncing ? 0.6 : 1,
+              }}>
+                {syncing ? "동기화 중…" : (syncCfg.role === "write" ? "지금 올리기" : "지금 새로고침")}
+              </button>
+              {syncStatus && (
+                <p style={{ fontSize: 11.5, margin: "8px 0 0", color: syncStatus.ok ? COLORS.moss : COLORS.vermillion }}>
+                  {syncStatus.text}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom, onExportBackup, onImportBackup, syncCfg, onSaveSyncConfig, onClearSyncConfig, onManualSync, syncing, syncStatus }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [confirmRoom, setConfirmRoom] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
   const [renameValue, setRenameValue] = useState("");
+  const [importMsg, setImportMsg] = useState(null);
+  const fileInputRef = useRef(null);
 
   const submit = () => {
     const n = name.trim();
@@ -356,13 +554,62 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom
     setRenamingId(null);
   };
 
+  const handleFileChange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ""; // 같은 파일 다시 선택해도 onChange 재발생하도록
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const result = onImportBackup(ev.target.result);
+      setImportMsg(result);
+      setTimeout(() => setImportMsg(null), 4000);
+    };
+    reader.onerror = () => setImportMsg({ ok: false, text: "파일을 읽는 중 오류가 났어요." });
+    reader.readAsText(file);
+  };
+
   return (
     <div className="jpfc-root">
       <Header title="単語帳" accent={COLORS.indigo} />
       <div style={{ padding: "8px 20px 100px", maxWidth: 520, margin: "0 auto" }}>
-        <p style={{ color: COLORS.inkSoft, fontSize: 13, margin: "6px 0 20px", lineHeight: 1.6 }}>
+        <p style={{ color: COLORS.inkSoft, fontSize: 13, margin: "6px 0 16px", lineHeight: 1.6 }}>
           공부하는 언어나 과목별로 방을 나눠서 관리하세요. 일본어, 영어 등 원하는 만큼 만들 수 있어요.
         </p>
+
+        <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+          <button className="jpfc-btn" onClick={() => onExportBackup()} style={{
+            flex: 1, background: "none", color: COLORS.ink, border: `1px solid ${COLORS.grid}`,
+            borderRadius: 4, padding: "9px", fontSize: 12.5,
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          }}>
+            <Download size={14} /> 백업 내보내기
+          </button>
+          <button className="jpfc-btn" onClick={() => fileInputRef.current && fileInputRef.current.click()} style={{
+            flex: 1, background: "none", color: COLORS.ink, border: `1px solid ${COLORS.grid}`,
+            borderRadius: 4, padding: "9px", fontSize: 12.5,
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+          }}>
+            <Upload size={14} /> 백업 가져오기
+          </button>
+          <input ref={fileInputRef} type="file" accept="application/json,.json" onChange={handleFileChange} style={{ display: "none" }} />
+        </div>
+        {importMsg && (
+          <p className="jpfc-fade-in" style={{
+            fontSize: 12, margin: "0 0 12px", color: importMsg.ok ? COLORS.moss : COLORS.vermillion,
+          }}>{importMsg.text}</p>
+        )}
+        <p style={{ color: COLORS.inkSoft, fontSize: 11.5, margin: "0 0 16px", lineHeight: 1.6 }}>
+          다른 기기(아이패드 ↔ 폰)로 옮기려면: 한쪽에서 "백업 내보내기"로 파일을 저장하고, 다른 쪽에서 그 파일을 "백업 가져오기"로 불러오세요. 같은 이름의 방·덱은 자동으로 합쳐지고, 중복 카드는 다시 추가되지 않아요.
+        </p>
+
+        <SyncPanel
+          syncCfg={syncCfg}
+          onSaveConfig={onSaveSyncConfig}
+          onClearConfig={onClearSyncConfig}
+          onManualSync={onManualSync}
+          syncing={syncing}
+          syncStatus={syncStatus}
+        />
 
         {rooms.length === 0 && !creating && (
           <div className="jpfc-fade-in" style={{
@@ -1180,6 +1427,9 @@ export default function App() {
   const [storagePct, setStoragePct] = useState(0);
   const [saveFailed, setSaveFailed] = useState(false);
   const [warnDismissed, setWarnDismissed] = useState(false);
+  const [syncCfg, setSyncCfg] = useState(() => loadSyncConfig());
+  const [syncing, setSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState(null);
 
   useEffect(() => {
     let mounted = true;
@@ -1204,6 +1454,67 @@ export default function App() {
       if (pct < 80) setWarnDismissed(false); // 여유 생기면 다음 번 경고는 다시 뜨도록
     }
   }, [rooms, loading]);
+
+  const pushToSync = useCallback(async (cfg, roomsToPush, silent) => {
+    if (!cfg || cfg.role !== "write") return;
+    if (!silent) setSyncing(true);
+    try {
+      const existing = await ghGetFile(cfg);
+      const content = JSON.stringify({ rooms: roomsToPush, updatedAt: new Date().toISOString() }, null, 2);
+      await ghPutFile({ ...cfg, content, sha: existing.exists ? existing.sha : undefined });
+      setSyncStatus({ ok: true, text: `올리기 완료 (${new Date().toLocaleTimeString()})` });
+    } catch (e) {
+      setSyncStatus({ ok: false, text: e.message || "동기화 실패" });
+    } finally {
+      if (!silent) setSyncing(false);
+    }
+  }, []);
+
+  const pullFromSync = useCallback(async (cfg, silent) => {
+    if (!cfg || cfg.role !== "read") return;
+    if (!silent) setSyncing(true);
+    try {
+      const existing = await ghGetFile(cfg);
+      if (!existing.exists) {
+        setSyncStatus({ ok: false, text: "아직 메인 기기에서 올린 데이터가 없어요." });
+        return;
+      }
+      const parsed = JSON.parse(existing.content);
+      if (Array.isArray(parsed.rooms)) {
+        setRooms(parsed.rooms);
+        setSyncStatus({ ok: true, text: `최신 데이터 확인함 (${new Date().toLocaleTimeString()})` });
+      }
+    } catch (e) {
+      setSyncStatus({ ok: false, text: e.message || "불러오기 실패" });
+    } finally {
+      if (!silent) setSyncing(false);
+    }
+  }, []);
+
+  // 메인(쓰기) 기기: 데이터가 바뀌면 잠시 후 자동으로 조용히 올림
+  useEffect(() => {
+    if (!loading && syncCfg && syncCfg.role === "write") {
+      const t = setTimeout(() => pushToSync(syncCfg, rooms, true), 2500);
+      return () => clearTimeout(t);
+    }
+  }, [rooms, loading, syncCfg, pushToSync]);
+
+  // 보기 전용 기기: 앱 열 때 + 60초마다 자동으로 조용히 새로고침
+  useEffect(() => {
+    if (syncCfg && syncCfg.role === "read") {
+      pullFromSync(syncCfg, true);
+      const iv = setInterval(() => pullFromSync(syncCfg, true), 60000);
+      return () => clearInterval(iv);
+    }
+  }, [syncCfg, pullFromSync]);
+
+  const saveSyncConfig = (cfg) => { persistSyncConfig(cfg); setSyncCfg(cfg); setSyncStatus(null); };
+  const clearSyncConfigHandler = () => { removeSyncConfig(); setSyncCfg(null); setSyncStatus(null); };
+  const manualSync = () => {
+    if (!syncCfg) return;
+    if (syncCfg.role === "write") pushToSync(syncCfg, rooms, false);
+    else pullFromSync(syncCfg, false);
+  };
 
   const createRoom = (name) => {
     const newRoom = { id: uid(), name, decks: [] };
@@ -1235,6 +1546,24 @@ export default function App() {
     setRooms(rs => rs.map(r => r.id === roomId ? { ...r, decks: r.decks.map(d => d.id === updated.id ? updated : d) } : r));
   };
 
+  const exportBackup = () => exportBackupFile(rooms);
+
+  const importBackup = (jsonText) => {
+    try {
+      const parsed = JSON.parse(jsonText);
+      const importedRooms = Array.isArray(parsed.rooms) ? parsed.rooms : null;
+      if (!importedRooms || importedRooms.length === 0) {
+        return { ok: false, text: "올바른 백업 파일이 아니에요. (방 데이터를 찾을 수 없어요)" };
+      }
+      let cardCount = 0;
+      importedRooms.forEach(r => (r.decks || []).forEach(d => { cardCount += (d.cards || []).length; }));
+      setRooms(prev => mergeImportedRooms(prev, importedRooms));
+      return { ok: true, text: `가져오기 완료! 방 ${importedRooms.length}개(카드 최대 ${cardCount}장)를 확인하고 합쳤어요.` };
+    } catch (e) {
+      return { ok: false, text: "파일을 읽을 수 없어요. 올바른 백업(.json) 파일인지 확인해주세요." };
+    }
+  };
+
   if (loading) {
     return (
       <div className="jpfc-root" style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh" }}>
@@ -1257,6 +1586,14 @@ export default function App() {
           onCreateRoom={createRoom}
           onDeleteRoom={deleteRoom}
           onRenameRoom={renameRoom}
+          onExportBackup={exportBackup}
+          onImportBackup={importBackup}
+          syncCfg={syncCfg}
+          onSaveSyncConfig={saveSyncConfig}
+          onClearSyncConfig={clearSyncConfigHandler}
+          onManualSync={manualSync}
+          syncing={syncing}
+          syncStatus={syncStatus}
         />
       )}
       {view.name === "home" && activeRoom && (
