@@ -377,7 +377,10 @@ function Header({ title, onBack, onTitleClick, right, accent }) {
   return (
     <div style={{
       display: "flex", alignItems: "center", justifyContent: "space-between",
-      padding: "18px 20px", position: "sticky", top: 0, zIndex: 10,
+      padding: "18px 20px", paddingTop: "calc(18px + env(safe-area-inset-top, 0px))",
+      paddingLeft: "calc(20px + env(safe-area-inset-left, 0px))",
+      paddingRight: "calc(20px + env(safe-area-inset-right, 0px))",
+      position: "sticky", top: 0, zIndex: 10,
       background: `${COLORS.paper}EE`, backdropFilter: "blur(6px)",
       borderBottom: accent ? `3px solid ${accent}` : `1px solid ${COLORS.grid}`,
     }}>
@@ -654,7 +657,7 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom
                     >
                       <BookOpen size={18} color={COLORS.indigo} style={{ flexShrink: 0 }} />
                       <div style={{ minWidth: 0 }}>
-                        <div className="jpfc-jp" style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep, marginBottom: 4 }}>{r.name}</div>
+                        <div className="jpfc-jp" style={{ fontSize: 19, fontWeight: 600, color: COLORS.indigoDeep, marginBottom: 4 }}>{r.name}</div>
                         <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
                           덱 {deckCount}개 · 카드 {cardCount}장
                         </div>
@@ -884,7 +887,7 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
                     >
                       <Layers size={17} color={COLORS.moss} style={{ flexShrink: 0 }} />
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.ink, marginBottom: 4 }}>{d.name}</div>
+                        <div style={{ fontSize: 18, fontWeight: 500, color: COLORS.ink, marginBottom: 4 }}>{d.name}</div>
                         <div style={{ fontSize: 12, color: COLORS.inkSoft }}>
                           카드 {d.cards.length}장 · 마스터 {masteredCount}장
                         </div>
@@ -1141,8 +1144,8 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 14, color: COLORS.ink }}>{c.front}</div>
-                      <div className="jpfc-jp" style={{ fontSize: 13, color: COLORS.inkSoft, marginTop: 2, whiteSpace: "pre-wrap" }}>{c.back}</div>
+                      <div style={{ fontSize: 16, color: COLORS.ink }}>{c.front}</div>
+                      <div className="jpfc-jp" style={{ fontSize: 15, color: COLORS.inkSoft, marginTop: 3, whiteSpace: "pre-wrap" }}>{c.back}</div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, gap: 2 }}>
                       {c.known >= 2 && <span className="jpfc-jp" style={{ color: COLORS.vermillion, fontSize: 12 }}>済</span>}
@@ -1161,7 +1164,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                   {detailOpenId === c.id && (
                     <div className="jpfc-fade-in" style={{
                       marginTop: 8, padding: "8px 10px", background: COLORS.paperDim,
-                      borderRadius: 3, fontSize: 12.5, color: COLORS.ink, lineHeight: 1.6, whiteSpace: "pre-wrap",
+                      borderRadius: 3, fontSize: 15, color: COLORS.ink, lineHeight: 1.7, whiteSpace: "pre-wrap",
                     }}>
                       {c.detail ? c.detail : <span style={{ color: COLORS.inkSoft }}>디테일 분석이 없어요.</span>}
                     </div>
@@ -1322,7 +1325,7 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
             }}>
               <span
                 style={{
-                  fontSize: fitFontSize(current.front, { max: 22, min: 14, base: 14 }),
+                  fontSize: fitFontSize(current.front, { max: 28, min: 18, base: 14 }),
                   lineHeight: 1.55, textAlign: "center", color: COLORS.ink, fontWeight: 500,
                   wordBreak: "keep-all", whiteSpace: "pre-wrap",
                 }}
@@ -1346,7 +1349,7 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
               <span
                 className="jpfc-jp"
                 style={{
-                  fontSize: fitFontSize(current.back, { max: 24, min: 13, base: 16 }),
+                  fontSize: fitFontSize(current.back, { max: 30, min: 18, base: 16 }),
                   lineHeight: 1.55, textAlign: "center",
                   wordBreak: "keep-all", whiteSpace: "pre-wrap",
                 }}
@@ -1387,30 +1390,30 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: COLORS.indigoDeep }}>디테일 분석</span>
+                <span style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep }}>디테일 분석</span>
                 <button className="jpfc-btn" onClick={() => setShowDetail(false)} style={{ background: "none", color: COLORS.inkSoft, padding: 4 }}>
-                  <X size={20} />
+                  <X size={22} />
                 </button>
               </div>
-              <p style={{ fontSize: 13.5, lineHeight: 1.7, color: COLORS.ink, margin: 0, whiteSpace: "pre-wrap" }}>
+              <p style={{ fontSize: 17, lineHeight: 1.75, color: COLORS.ink, margin: 0, whiteSpace: "pre-wrap" }}>
                 {current.detail ? current.detail : <span style={{ color: COLORS.inkSoft }}>디테일 분석이 없어요.</span>}
               </p>
             </div>
           </div>
         )}
 
-        <p style={{ fontSize: 12, color: COLORS.inkSoft, margin: "16px 0 22px" }}>
+        <p style={{ fontSize: 14, color: COLORS.inkSoft, margin: "16px 0 22px" }}>
           {flipped ? "일본어가 보여요 · 아래에서 선택하세요" : "카드를 탭해서 일본어 보기"}
         </p>
 
         <div style={{ display: "flex", gap: 12, width: "100%", maxWidth: 360 }}>
           <button className="jpfc-btn" onClick={handleAgain} style={{
             flex: 1, background: "none", border: `1px solid ${COLORS.indigo}`, color: COLORS.indigo,
-            borderRadius: 4, padding: "13px", fontSize: 14,
+            borderRadius: 4, padding: "13px", fontSize: 16,
           }}>다시 볼게요</button>
           <button className="jpfc-btn" onClick={handleKnow} style={{
             flex: 1, background: COLORS.vermillion, border: "none", color: "#fff",
-            borderRadius: 4, padding: "13px", fontSize: 14,
+            borderRadius: 4, padding: "13px", fontSize: 16,
           }}>외웠어요</button>
         </div>
       </div>
