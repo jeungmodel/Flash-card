@@ -212,9 +212,14 @@
           "id": "s9gs3ntgmt9liuao",
           "name": "필수단어1",
           "cards": []
+        },
+        {
+          "id": "xszhozxhmwfva9sw",
+          "name": "반복 예시",
+          "cards": []
         }
       ]
     }
   ],
-  "updatedAt": "2026-11-14T03:48:17.051Z"
+  "updatedAt": "2026-11-14T03:49:47.701Z"
 }
