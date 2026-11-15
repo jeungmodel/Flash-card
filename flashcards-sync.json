@@ -173,7 +173,16 @@
         {
           "id": "xszhozxhmwfva9sw",
           "name": "반복 예시",
-          "cards": []
+          "cards": [
+            {
+              "id": "rdpirhpamwhthada",
+              "front": "주문하신 건 이상 으로 틀림없나요? (주문하신 게 이게 다 맞나요?)",
+              "back": "ご注文は以上で間違いないですか。 \n(고 츄-몬와 이죠- 데 마치가이 나이 데스카)",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            }
+          ]
         },
         {
           "id": "q33orjzpmt8xj1ko",
@@ -221,5 +230,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-11-15T12:30:33.747Z"
+  "updatedAt": "2026-11-15T12:34:48.168Z"
 }
