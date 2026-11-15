@@ -171,6 +171,11 @@
           ]
         },
         {
+          "id": "xszhozxhmwfva9sw",
+          "name": "반복 예시",
+          "cards": []
+        },
+        {
           "id": "q33orjzpmt8xj1ko",
           "name": "회화1",
           "cards": [
@@ -212,14 +217,9 @@
           "id": "s9gs3ntgmt9liuao",
           "name": "필수단어1",
           "cards": []
-        },
-        {
-          "id": "xszhozxhmwfva9sw",
-          "name": "반복 예시",
-          "cards": []
         }
       ]
     }
   ],
-  "updatedAt": "2026-11-14T03:49:47.701Z"
+  "updatedAt": "2026-11-15T11:48:05.043Z"
 }
