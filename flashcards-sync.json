@@ -57,6 +57,14 @@
               "fav": false
             },
             {
+              "id": "c7l2xsqimxdunift",
+              "front": "난데스까",
+              "back": "깢ㅈ",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            },
+            {
               "id": "njrc48asmt9afc3b",
               "front": "제 사번은 AC236213입니다.",
               "back": "私の社員番号はAC236213です。(와타시노 샤인반고-와 AC 니 산 로쿠 니 이치 산 데스)",
@@ -289,5 +297,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-07T22:35:15.241Z"
+  "updatedAt": "2026-12-07T22:36:15.824Z"
 }
