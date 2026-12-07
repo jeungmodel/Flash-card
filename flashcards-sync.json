@@ -73,6 +73,14 @@
               "fav": true
             },
             {
+              "id": "4ncw0980mxdtez4k",
+              "front": "도치라",
+              "back": "랄",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            },
+            {
               "id": "vnmgtyakmt9afc3b",
               "front": "저는 5 Buttermill ave 에 콘도에 살고있고,3301호입니다./ 삼삼공일호",
               "back": "私は 5 Buttermill ave のコンドに住んでいて、3301号室です。(와타시와 파일브 버터밀 에비뉴노 콘도니 순데이 테, 산센 산뱌쿠 이치 고-시츠 데스.)/ 산 산 마루 이치 고-시츠",
@@ -197,7 +205,16 @@
         {
           "id": "s9gs3ntgmt9liuao",
           "name": "필수단어1",
-          "cards": []
+          "cards": [
+            {
+              "id": "7jurh8wmmxdthd3f",
+              "front": "년 일 월",
+              "back": "ㄷㄷ",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            }
+          ]
         },
         {
           "id": "q33orjzpmt8xj1ko",
@@ -240,5 +257,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-07T22:00:42.684Z"
+  "updatedAt": "2026-12-07T22:03:29.342Z"
 }
