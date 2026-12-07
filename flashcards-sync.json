@@ -213,6 +213,30 @@
               "detail": "",
               "known": 0,
               "fav": false
+            },
+            {
+              "id": "7qrotwxbmxdthuaz",
+              "front": "색상",
+              "back": "ㅇㅇ",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            },
+            {
+              "id": "i3ub20krmxdtibet",
+              "front": "요일",
+              "back": "222",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            },
+            {
+              "id": "kx08rlpvmxdtj3dv",
+              "front": "방향",
+              "back": "ㄷㄷ",
+              "detail": "",
+              "known": 0,
+              "fav": false
             }
           ]
         },
@@ -257,5 +281,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-07T22:03:29.342Z"
+  "updatedAt": "2026-12-07T22:04:50.134Z"
 }
