@@ -994,12 +994,92 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
   const [filterFav, setFilterFav] = useState(false);
   const [detailOpenId, setDetailOpenId] = useState(null);
 
+  // ---- 드래그로 카드 순서 바꾸기 ----
+  const [orderIds, setOrderIds] = useState(deck.cards.map(c => c.id));
+  const [dragId, setDragId] = useState(null);
+  const itemRefs = useRef({});
+  const orderIdsRef = useRef(orderIds);
+  orderIdsRef.current = orderIds;
+  const dragIdRef = useRef(null);
+  const rafRef = useRef(null);
+  const pointerYRef = useRef(null);
+
+  useEffect(() => {
+    if (!dragId) setOrderIds(deck.cards.map(c => c.id));
+  }, [deck.cards, dragId]);
+
+  const orderedCards = orderIds.map(id => deck.cards.find(c => c.id === id)).filter(Boolean);
+
+  const computeTargetIndex = (y) => {
+    const rects = orderIdsRef.current.map((oid) => {
+      const el = itemRefs.current[oid];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { id: oid, centerY: (r.top + r.bottom) / 2 };
+    }).filter(Boolean);
+    let idx = rects.findIndex(r => y < r.centerY);
+    if (idx === -1) idx = rects.length - 1;
+    return idx;
+  };
+
+  // 드래그 중 매 프레임: 화면 가장자리면 자동 스크롤 + 위치 계산
+  const dragTick = () => {
+    const id = dragIdRef.current;
+    if (!id) { rafRef.current = null; return; }
+    const y = pointerYRef.current;
+    if (y != null) {
+      const TOP = 140, BOTTOM = 100;
+      if (y < TOP) window.scrollBy(0, -Math.ceil((TOP - y) / 6));
+      else if (y > window.innerHeight - BOTTOM) window.scrollBy(0, Math.ceil((y - (window.innerHeight - BOTTOM)) / 6));
+      const targetIndex = computeTargetIndex(y);
+      setOrderIds(prev => {
+        const curIndex = prev.indexOf(id);
+        if (curIndex === -1 || curIndex === targetIndex) return prev;
+        const next = [...prev];
+        next.splice(curIndex, 1);
+        next.splice(targetIndex, 0, id);
+        return next;
+      });
+    }
+    rafRef.current = requestAnimationFrame(dragTick);
+  };
+
+  const handleDragStart = (e, id) => {
+    e.preventDefault();
+    dragIdRef.current = id;
+    pointerYRef.current = e.clientY;
+    setDragId(id);
+    document.body.style.touchAction = "none";
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+    if (!rafRef.current) rafRef.current = requestAnimationFrame(dragTick);
+  };
+
+  const handleDragMove = (e) => {
+    if (!dragIdRef.current) return;
+    e.preventDefault();
+    pointerYRef.current = e.clientY;
+  };
+
+  const handleDragEnd = () => {
+    if (!dragIdRef.current) return;
+    dragIdRef.current = null;
+    setDragId(null);
+    document.body.style.touchAction = "";
+    if (rafRef.current) { cancelAnimationFrame(rafRef.current); rafRef.current = null; }
+    const byId = {};
+    deck.cards.forEach(c => { byId[c.id] = c; });
+    const reordered = orderIdsRef.current.map(id => byId[id]).filter(Boolean);
+    // 혹시 빠진 카드가 있으면 뒤에 붙여서 데이터 손실 방지
+    deck.cards.forEach(c => { if (!reordered.includes(c)) reordered.push(c); });
+    onUpdateDeck({ ...deck, cards: reordered });
+  };
+
   const toggleFav = (id) => {
     onUpdateDeck({ ...deck, cards: deck.cards.map(c => c.id === id ? { ...c, fav: !c.fav } : c) });
   };
 
   const favCount = deck.cards.filter(c => c.fav).length;
-  const visibleCards = filterFav ? deck.cards.filter(c => c.fav) : deck.cards;
+  const visibleCards = filterFav ? orderedCards.filter(c => c.fav) : orderedCards;
 
   const doImport = () => {
     const { cards, skipped } = parseImportText(importText);
@@ -1138,9 +1218,14 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {visibleCards.map((c) => (
-            <div key={c.id} style={{
-              background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: "10px 12px",
-            }}>
+            <div key={c.id}
+              ref={(el) => { itemRefs.current[c.id] = el; }}
+              style={{
+                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: "10px 12px",
+                position: "relative",
+                boxShadow: dragId === c.id ? "0 6px 18px rgba(43,43,40,0.22)" : "none",
+                opacity: dragId === c.id ? 0.95 : 1, zIndex: dragId === c.id ? 5 : 1,
+              }}>
               {editingId === c.id ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   <AutoTextarea value={editFront} onChange={(e) => setEditFront(e.target.value)} placeholder="앞면 · 한국어 뜻"
@@ -1157,7 +1242,26 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
               ) : (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                    <div style={{ minWidth: 0 }}>
+                    {!filterFav && (
+                      <button
+                        onPointerDown={(e) => handleDragStart(e, c.id)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={handleDragEnd}
+                        onPointerCancel={handleDragEnd}
+                        aria-label="순서 바꾸기"
+                        style={{
+                          background: "none", border: "none", color: dragId === c.id ? COLORS.indigo : COLORS.grid,
+                          padding: 0, margin: "-6px 0 -6px -8px", flexShrink: 0,
+                          cursor: dragId === c.id ? "grabbing" : "grab", touchAction: "none",
+                          display: "flex", alignItems: "center", justifyContent: "center",
+                          width: 40, minHeight: 44, alignSelf: "stretch",
+                          WebkitUserSelect: "none", userSelect: "none",
+                        }}
+                      >
+                        <GripVertical size={20} />
+                      </button>
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 16, color: COLORS.ink, whiteSpace: "pre-wrap" }}>{c.front}</div>
                       <div className="jpfc-jp" style={{ fontSize: 15, color: COLORS.inkSoft, marginTop: 3, whiteSpace: "pre-wrap" }}>{c.back}</div>
                     </div>
