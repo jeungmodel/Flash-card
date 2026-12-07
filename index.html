@@ -987,6 +987,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
   const [newFront, setNewFront] = useState("");
   const [newBack, setNewBack] = useState("");
   const [newDetail, setNewDetail] = useState("");
+  const [insertPos, setInsertPos] = useState(""); // 비어있으면 맨 뒤
   const [editingId, setEditingId] = useState(null);
   const [editFront, setEditFront] = useState("");
   const [editBack, setEditBack] = useState("");
@@ -1095,8 +1096,15 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
 
   const addCard = () => {
     if (!newFront.trim() || !newBack.trim()) return;
-    onUpdateDeck({ ...deck, cards: [...deck.cards, { id: uid(), front: newFront.trim(), back: newBack.trim(), detail: newDetail.trim(), known: 0, fav: false }] });
-    setNewFront(""); setNewBack(""); setNewDetail(""); setAdding(false);
+    const newCard = { id: uid(), front: newFront.trim(), back: newBack.trim(), detail: newDetail.trim(), known: 0, fav: false };
+    const len = deck.cards.length;
+    let pos = parseInt(insertPos, 10);
+    if (isNaN(pos)) pos = len + 1;
+    pos = Math.max(1, Math.min(len + 1, pos));
+    const next = [...deck.cards];
+    next.splice(pos - 1, 0, newCard);
+    onUpdateDeck({ ...deck, cards: next });
+    setNewFront(""); setNewBack(""); setNewDetail(""); setInsertPos(""); setAdding(false);
   };
 
   const startEdit = (c) => { setEditingId(c.id); setEditFront(c.front); setEditBack(c.back); setEditDetail(c.detail || ""); };
@@ -1171,6 +1179,40 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
             <textarea value={newDetail} onChange={(e) => setNewDetail(e.target.value)} placeholder="디테일 분석 (선택, 예: 문법·뉘앙스 설명)" rows={2}
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none", resize: "vertical", fontFamily: "'Noto Sans KR', sans-serif" }} />
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "2px 0" }}>
+              <span style={{ fontSize: 14, color: COLORS.inkSoft }}>넣을 위치</span>
+              <input
+                type="number" inputMode="numeric" min={1} max={deck.cards.length + 1}
+                value={insertPos}
+                onChange={(e) => setInsertPos(e.target.value)}
+                placeholder={String(deck.cards.length + 1)}
+                style={{
+                  width: 84, border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: "8px 10px",
+                  fontSize: 16, outline: "none", textAlign: "center", background: "#fff",
+                  fontFamily: "'Noto Sans KR', sans-serif",
+                }}
+              />
+              <span style={{ fontSize: 14, color: COLORS.inkSoft }}>번째</span>
+              <button className="jpfc-btn" onClick={() => setInsertPos("1")} style={{
+                background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.inkSoft,
+                borderRadius: 14, padding: "6px 12px", fontSize: 13,
+              }}>맨 앞</button>
+              <button className="jpfc-btn" onClick={() => setInsertPos("")} style={{
+                background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.inkSoft,
+                borderRadius: 14, padding: "6px 12px", fontSize: 13,
+              }}>맨 뒤</button>
+            </div>
+            <div style={{ fontSize: 12, color: COLORS.inkSoft, marginTop: -2 }}>
+              {(() => {
+                const len = deck.cards.length;
+                let pos = parseInt(insertPos, 10);
+                if (isNaN(pos)) pos = len + 1;
+                pos = Math.max(1, Math.min(len + 1, pos));
+                return pos > len
+                  ? `맨 뒤(${pos}번)에 추가돼요. 지금 총 ${len}장이에요.`
+                  : `${pos}번 자리에 들어가고, 기존 ${pos}번부터 한 칸씩 뒤로 밀려요.`;
+              })()}
+            </div>
             <button className="jpfc-btn" onClick={addCard} style={{
               background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "8px", fontSize: 13,
             }}>카드 추가</button>
@@ -1217,7 +1259,9 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
         )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {visibleCards.map((c) => (
+          {visibleCards.map((c) => {
+            const cardNo = orderedCards.findIndex(x => x.id === c.id) + 1;
+            return (
             <div key={c.id}
               ref={(el) => { itemRefs.current[c.id] = el; }}
               style={{
@@ -1242,6 +1286,11 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
               ) : (
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, width: 40, margin: "-4px 0 -6px -8px" }}>
+                    <span style={{
+                      fontSize: 16, fontWeight: 700, lineHeight: "26px", color: COLORS.vermillion || "#A64040",
+                      fontVariantNumeric: "tabular-nums",
+                    }}>{cardNo}</span>
                     {!filterFav && (
                       <button
                         onPointerDown={(e) => handleDragStart(e, c.id)}
@@ -1251,16 +1300,17 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                         aria-label="순서 바꾸기"
                         style={{
                           background: "none", border: "none", color: dragId === c.id ? COLORS.indigo : COLORS.grid,
-                          padding: 0, margin: "-6px 0 -6px -8px", flexShrink: 0,
+                          padding: 0, flexShrink: 0,
                           cursor: dragId === c.id ? "grabbing" : "grab", touchAction: "none",
                           display: "flex", alignItems: "center", justifyContent: "center",
-                          width: 40, minHeight: 44, alignSelf: "stretch",
+                          width: 40, minHeight: 44,
                           WebkitUserSelect: "none", userSelect: "none",
                         }}
                       >
                         <GripVertical size={20} />
                       </button>
                     )}
+                    </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 16, color: COLORS.ink, whiteSpace: "pre-wrap" }}>{c.front}</div>
                       <div className="jpfc-jp" style={{ fontSize: 15, color: COLORS.inkSoft, marginTop: 3, whiteSpace: "pre-wrap" }}>{c.back}</div>
@@ -1290,7 +1340,8 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                 </>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
