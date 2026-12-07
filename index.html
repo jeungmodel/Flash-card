@@ -39,7 +39,7 @@
 <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
 <script type="text/babel" data-type="module" data-presets="react">
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical, Download, Upload } from "lucide-react";
+import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical, Download, Upload, ChevronRight } from "lucide-react";
 
 
 // ---------- storage helpers ----------
@@ -1209,6 +1209,25 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
   const [showDetail, setShowDetail] = useState(false);
   useEffect(() => { setShowDetail(false); }, [currentIndex]);
 
+  // 학습 화면에서 바로 카드 수정 (저장/취소 후 같은 카드 위치 그대로 유지)
+  const [editing, setEditing] = useState(false);
+  const [editFront, setEditFront] = useState("");
+  const [editBack, setEditBack] = useState("");
+  const [editDetail, setEditDetail] = useState("");
+  const openEdit = () => {
+    if (!current) return;
+    setEditFront(current.front); setEditBack(current.back); setEditDetail(current.detail || "");
+    setEditing(true);
+  };
+  const saveEdit = () => {
+    if (!current || !editFront.trim() || !editBack.trim()) return;
+    onUpdateDeck({
+      ...deck,
+      cards: deck.cards.map(c => c.id === current.id ? { ...c, front: editFront.trim(), back: editBack.trim(), detail: editDetail.trim() } : c)
+    });
+    setEditing(false);
+  };
+
   const toggleFav = () => {
     if (!current) return;
     onUpdateDeck({ ...deck, cards: deck.cards.map(c => c.id === current.id ? { ...c, fav: !c.fav } : c) });
@@ -1287,7 +1306,21 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
   return (
     <div className="jpfc-root">
       <Header title={favOnly ? `★ ${deck.name}` : deck.name} onBack={onBack} right={
-        <span style={{ fontSize: 12, color: COLORS.inkSoft }}>{currentIndex + 1}/{total}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button className="jpfc-btn" onClick={() => jumpTo(currentIndex - 1)} disabled={currentIndex <= 0}
+            style={{
+              background: "none", border: `1px solid ${COLORS.grid}`, borderRadius: 6, width: 44, height: 44,
+              display: "flex", alignItems: "center", justifyContent: "center",
+              color: currentIndex <= 0 ? COLORS.grid : COLORS.indigo, opacity: currentIndex <= 0 ? 0.5 : 1,
+            }}><ChevronLeft size={24} /></button>
+          <button className="jpfc-btn" onClick={() => jumpTo(currentIndex + 1)} disabled={currentIndex >= total - 1}
+            style={{
+              background: "none", border: `1px solid ${COLORS.grid}`, borderRadius: 6, width: 44, height: 44,
+              display: "flex", alignItems: "center", justifyContent: "center",
+              color: currentIndex >= total - 1 ? COLORS.grid : COLORS.indigo, opacity: currentIndex >= total - 1 ? 0.5 : 1,
+            }}><ChevronRight size={24} /></button>
+          <span style={{ fontSize: 14, color: COLORS.inkSoft, marginLeft: 6, minWidth: 44, textAlign: "right" }}>{currentIndex + 1}/{total}</span>
+        </div>
       } />
       <div style={{ position: "relative", height: 16, display: "flex", alignItems: "center" }}>
         <div style={{ position: "absolute", left: 0, right: 0, height: 3, background: COLORS.grid }}>
@@ -1430,7 +1463,58 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
             borderRadius: 4, padding: "13px", fontSize: 16,
           }}>외웠어요</button>
         </div>
+
+        <button className="jpfc-btn" onClick={openEdit} style={{
+          marginTop: 14, width: "100%", maxWidth: 360, background: "none",
+          border: `1px dashed ${COLORS.inkSoft}`, color: COLORS.inkSoft,
+          borderRadius: 4, padding: "11px", fontSize: 15,
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+        }}><Pencil size={15} /> 이 카드 수정</button>
       </div>
+
+      {editing && (
+        <div
+          onClick={() => setEditing(false)}
+          style={{
+            position: "fixed", inset: 0, background: "rgba(20,20,18,0.5)",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            padding: 24, zIndex: 60,
+          }}
+        >
+          <div
+            className="jpfc-fade-in"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 10,
+              padding: "22px 24px", maxWidth: 640, width: "100%", maxHeight: "88vh",
+              overflowY: "auto", boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
+              display: "flex", flexDirection: "column", gap: 10,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep }}>카드 수정 · {currentIndex + 1}/{total}</span>
+              <button className="jpfc-btn" onClick={() => setEditing(false)} style={{ background: "none", color: COLORS.inkSoft, padding: 4 }}>
+                <X size={22} />
+              </button>
+            </div>
+            <AutoTextarea value={editFront} onChange={(e) => setEditFront(e.target.value)} placeholder="앞면 · 한국어 뜻"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 16, outline: "none" }} />
+            <AutoTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 16, outline: "none" }} />
+            <textarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)" rows={10}
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 15, lineHeight: 1.6, outline: "none", resize: "vertical", minHeight: 200, fontFamily: "'Noto Sans KR', sans-serif" }} />
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 4 }}>
+              <button className="jpfc-btn" onClick={() => setEditing(false)} style={{
+                background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.inkSoft,
+                borderRadius: 4, padding: "11px 20px", fontSize: 15,
+              }}>취소</button>
+              <button className="jpfc-btn" onClick={saveEdit} style={{
+                background: COLORS.indigo, color: "#fff", borderRadius: 4, padding: "11px 24px", fontSize: 15,
+              }}>저장</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
