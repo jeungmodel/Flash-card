@@ -208,7 +208,7 @@
           "cards": [
             {
               "id": "7jurh8wmmxdthd3f",
-              "front": "년 일 월",
+              "front": "코비드는 ㅌㅌㅌ였습니다.년 일 월",
               "back": "ㄷㄷ",
               "detail": "",
               "known": 0,
@@ -234,6 +234,14 @@
               "id": "kx08rlpvmxdtj3dv",
               "front": "방향",
               "back": "ㄷㄷ",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            },
+            {
+              "id": "5aogjbopmxdtk4ye",
+              "front": "어제 내일 오늘 …",
+              "back": "11",
               "detail": "",
               "known": 0,
               "fav": false
@@ -281,5 +289,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-07T22:04:50.134Z"
+  "updatedAt": "2026-12-07T22:06:16.707Z"
 }
