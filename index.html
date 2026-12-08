@@ -1074,6 +1074,20 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
     deck.cards.forEach(c => { if (!reordered.includes(c)) reordered.push(c); });
     onUpdateDeck({ ...deck, cards: reordered });
   };
+  const handleDragEndRef = useRef(null);
+  handleDragEndRef.current = handleDragEnd;
+
+  useEffect(() => {
+    const reset = () => { if (dragIdRef.current) handleDragEndRef.current && handleDragEndRef.current(); };
+    window.addEventListener("pointerup", reset);
+    window.addEventListener("pointercancel", reset);
+    return () => {
+      window.removeEventListener("pointerup", reset);
+      window.removeEventListener("pointercancel", reset);
+      document.body.style.touchAction = "";
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
 
   const toggleFav = (id) => {
     onUpdateDeck({ ...deck, cards: deck.cards.map(c => c.id === id ? { ...c, fav: !c.fav } : c) });
@@ -1141,7 +1155,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
           fontSize: 15, display: "flex", alignItems: "center", gap: 6,
         }}><Plus size={18} /> 카드 추가</button>
       } />
-      <div style={{ padding: "8px 20px 110px", maxWidth: 520, margin: "0 auto" }}>
+      <div style={{ padding: `8px 20px ${editingId ? "60vh" : "110px"}`, maxWidth: 520, margin: "0 auto" }}>
         <div style={{ display: "flex", gap: 8, margin: "10px 0 18px" }}>
           <button className="jpfc-btn" onClick={() => setShowImport(!showImport)} style={{
             flex: 1, background: showImport ? COLORS.indigo : "none", color: showImport ? "#fff" : COLORS.indigo,
@@ -1308,8 +1322,8 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                     style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 6, fontSize: 13, outline: "none" }} />
                   <AutoTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
                     style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 6, fontSize: 13, outline: "none" }} />
-                  <textarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)" rows={12}
-                    style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 13.5, lineHeight: 1.6, outline: "none", resize: "vertical", minHeight: 220, fontFamily: "'Noto Sans KR', sans-serif" }} />
+                  <AutoTextarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)"
+                    style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 13.5, outline: "none", minHeight: 220 }} />
                   <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <button className="jpfc-btn" onClick={() => setEditingId(null)} style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 8px" }}>취소</button>
                     <button className="jpfc-btn" onClick={saveEdit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, fontSize: 12, padding: "5px 10px" }}>저장</button>
@@ -1688,8 +1702,8 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 16, outline: "none" }} />
             <AutoTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 16, outline: "none" }} />
-            <textarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)" rows={10}
-              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 15, lineHeight: 1.6, outline: "none", resize: "vertical", minHeight: 200, fontFamily: "'Noto Sans KR', sans-serif" }} />
+            <AutoTextarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 15, outline: "none", minHeight: 200 }} />
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 4 }}>
               <button className="jpfc-btn" onClick={() => setEditing(false)} style={{
                 background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.inkSoft,
