@@ -1094,6 +1094,22 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
     setTimeout(() => { setShowImport(false); setImportMsg(null); }, 1400);
   };
 
+  // 지금 화면에서 보고 있는 카드 바로 뒤를 기본 위치로 (맨 위에 있으면 맨 뒤)
+  const openAdd = () => {
+    if (adding) { setAdding(false); return; }
+    let def = "";
+    if (window.scrollY > 300) {
+      const HEADER_BOTTOM = 130;
+      const topIdx = orderedCards.findIndex(c => {
+        const el = itemRefs.current[c.id];
+        return el && el.getBoundingClientRect().bottom > HEADER_BOTTOM;
+      });
+      if (topIdx !== -1) def = String(topIdx + 2);
+    }
+    setInsertPos(def);
+    setAdding(true);
+  };
+
   const addCard = () => {
     if (!newFront.trim() || !newBack.trim()) return;
     const newCard = { id: uid(), front: newFront.trim(), back: newBack.trim(), detail: newDetail.trim(), known: 0, fav: false };
@@ -1119,7 +1135,12 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
 
   return (
     <div className="jpfc-root">
-      <Header title={deck.name} onBack={onBack} />
+      <Header title={deck.name} onBack={onBack} right={
+        <button className="jpfc-btn" onClick={openAdd} style={{
+          background: COLORS.indigo, color: "#fff", borderRadius: 4, padding: "0 16px", minHeight: 44,
+          fontSize: 15, display: "flex", alignItems: "center", gap: 6,
+        }}><Plus size={18} /> 카드 추가</button>
+      } />
       <div style={{ padding: "8px 20px 110px", maxWidth: 520, margin: "0 auto" }}>
         <div style={{ display: "flex", gap: 8, margin: "10px 0 18px" }}>
           <button className="jpfc-btn" onClick={() => setShowImport(!showImport)} style={{
@@ -1129,7 +1150,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
           }}>
             <Import size={15} /> 리스트 붙여넣기
           </button>
-          <button className="jpfc-btn" onClick={() => setAdding(!adding)} style={{
+          <button className="jpfc-btn" onClick={openAdd} style={{
             flex: 1, background: "none", color: COLORS.ink,
             border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: "10px", fontSize: 13,
             display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
@@ -1169,10 +1190,20 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
         )}
 
         {adding && (
-          <div className="jpfc-fade-in" style={{
-            background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4,
-            padding: 12, marginBottom: 16, display: "flex", flexDirection: "column", gap: 8,
+         <div onClick={() => setAdding(false)} style={{
+            position: "fixed", inset: 0, background: "rgba(20,20,18,0.5)", zIndex: 60,
+            display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "70px 20px 20px",
+            overflowY: "auto",
+         }}>
+          <div className="jpfc-fade-in" onClick={(e) => e.stopPropagation()} style={{
+            background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 8,
+            padding: 16, width: "100%", maxWidth: 560, display: "flex", flexDirection: "column", gap: 8,
+            boxShadow: "0 8px 30px rgba(0,0,0,0.25)",
           }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep }}>카드 추가</span>
+              <button className="jpfc-btn" onClick={() => setAdding(false)} style={{ background: "none", color: COLORS.inkSoft, padding: 4 }}><X size={22} /></button>
+            </div>
             <AutoTextarea value={newFront} onChange={(e) => setNewFront(e.target.value)} placeholder="앞면 · 한국어 뜻 (예: 안녕하세요)"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
             <AutoTextarea value={newBack} onChange={(e) => setNewBack(e.target.value)} placeholder="뒷면 · 일본어+발음 (예: こんにちは / 콘니치와)"
@@ -1217,6 +1248,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
               background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "8px", fontSize: 13,
             }}>카드 추가</button>
           </div>
+         </div>
         )}
 
         {deck.cards.length > 0 && (
