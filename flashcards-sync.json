@@ -49,6 +49,14 @@
               "fav": false
             },
             {
+              "id": "d33zsm8rmxg0zvfl",
+              "front": "아니요, 그게아니라",
+              "back": "ㅇㅇ",
+              "detail": "",
+              "known": 0,
+              "fav": false
+            },
+            {
               "id": "mvoih7idmt9afc3b",
               "front": "사번이 어떻게 되나요?",
               "back": "社員番号は何番ですか。(샤인반고-와 난반 데스카)",
@@ -521,5 +529,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-09T11:02:26.102Z"
+  "updatedAt": "2026-12-09T11:09:22.778Z"
 }
