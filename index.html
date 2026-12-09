@@ -350,8 +350,24 @@ function HLTextarea({ value, onChange, placeholder, style }) {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = el.scrollHeight + "px";
+    el.style.height = (el.scrollHeight + 2) + "px";
   }, [value]);
+
+  // 입력칸 뒤에 같은 글을 깔고, 하이라이트 부분만 노란 배경으로 보여줌
+  const backdrop = [];
+  {
+    const re = new RegExp(HL_RE.source, "g");
+    let last = 0, m, i = 0;
+    const src = value || "";
+    while ((m = re.exec(src)) !== null) {
+      if (m.index > last) backdrop.push(src.slice(last, m.index));
+      backdrop.push(<mark key={i++} style={{ background: "#FFE24D", color: "transparent", borderRadius: 3 }}>{m[0]}</mark>);
+      last = m.index + m[0].length;
+    }
+    if (last < src.length) backdrop.push(src.slice(last));
+    backdrop.push("\n");
+  }
+  const { minHeight: _mh, resize: _rs, ...backdropBase } = style || {};
 
   const run = (mode) => {
     const el = ref.current;
@@ -377,9 +393,18 @@ function HLTextarea({ value, onChange, placeholder, style }) {
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <textarea ref={ref} rows={1} value={value} onChange={onChange} placeholder={placeholder}
-        onFocus={() => setShowBar(true)}
-        style={{ ...style, resize: "none", overflow: "hidden", lineHeight: 1.5, fontFamily: "inherit" }} />
+      <div style={{ position: "relative" }}>
+        <div aria-hidden="true" style={{
+          ...backdropBase, position: "absolute", inset: 0, boxSizing: "border-box",
+          border: "1px solid transparent", color: "transparent", background: "#fff",
+          whiteSpace: "pre-wrap", overflowWrap: "break-word", wordBreak: "normal",
+          overflow: "hidden", pointerEvents: "none", lineHeight: 1.5, fontFamily: "inherit",
+        }}>{backdrop}</div>
+        <textarea ref={ref} rows={1} value={value} onChange={onChange} placeholder={placeholder}
+          onFocus={() => setShowBar(true)}
+          style={{ ...style, position: "relative", display: "block", width: "100%", boxSizing: "border-box",
+            background: "transparent", resize: "none", overflow: "hidden", lineHeight: 1.5, fontFamily: "inherit" }} />
+      </div>
       {showBar && (
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
           <button type="button" className="jpfc-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => run("toggle")} style={barBtn}>
