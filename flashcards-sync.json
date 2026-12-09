@@ -54,7 +54,7 @@
               "back": "ㅇㅇ",
               "detail": "",
               "known": 0,
-              "fav": false
+              "fav": true
             },
             {
               "id": "mvoih7idmt9afc3b",
@@ -529,5 +529,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-09T11:09:22.778Z"
+  "updatedAt": "2026-12-09T11:14:04.242Z"
 }
