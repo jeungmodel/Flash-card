@@ -38,8 +38,8 @@
 
 <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
 <script type="text/babel" data-type="module" data-presets="react">
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical, Download, Upload, ChevronRight } from "lucide-react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from "react";
+import { Plus, ChevronLeft, Shuffle, Pencil, Trash2, X, Check, RotateCcw, Import, Star, Info, BookOpen, Layers, GripVertical, Download, Upload, ChevronRight, Search, Highlighter, Eraser } from "lucide-react";
 
 
 // ---------- storage helpers ----------
@@ -299,6 +299,219 @@ function fitFontSize(text, { max, min, base }) {
   return Math.max(min, Math.round(size));
 }
 
+// ---------- 하이라이트 (==글자== 로 저장, 보여줄 때 노란 형광펜으로 표시) ----------
+const HL_RE = /==([\s\S]+?)==/g;
+const HL_STYLE = { background: "#FFE24D", color: "#2B2B28", borderRadius: 3, padding: "0 2px" };
+
+function stripHL(text) {
+  return (text || "").replace(HL_RE, "$1");
+}
+
+function renderHL(text) {
+  const src = text || "";
+  const out = [];
+  let last = 0, m, i = 0;
+  const re = new RegExp(HL_RE.source, "g");
+  while ((m = re.exec(src)) !== null) {
+    if (m.index > last) out.push(src.slice(last, m.index));
+    out.push(<mark key={i++} style={HL_STYLE}>{m[1]}</mark>);
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) out.push(src.slice(last));
+  return out.length ? out : src;
+}
+
+// 선택한 글자에 하이라이트를 켜거나 끔. mode: "toggle" | "clear"
+function applyHighlight(value, s, e, mode) {
+  if (s === e) return null;
+  // 선택 양끝의 공백/줄바꿈은 제외
+  while (s < e && /\s/.test(value[s])) s++;
+  while (e > s && /\s/.test(value[e - 1])) e--;
+  if (s === e) return null;
+  const sel = value.slice(s, e);
+  const surrounded = value.slice(Math.max(0, s - 2), s) === "==" && value.slice(e, e + 2) === "==";
+  if (surrounded) {
+    return { value: value.slice(0, s - 2) + sel + value.slice(e + 2), s: s - 2, e: e - 2 };
+  }
+  if (sel.includes("==")) {
+    const plain = sel.replace(/==/g, "");
+    return { value: value.slice(0, s) + plain + value.slice(e), s, e: s + plain.length };
+  }
+  if (mode === "clear") return { value, s, e };
+  return { value: value.slice(0, s) + "==" + sel + "==" + value.slice(e), s: s + 2, e: e + 2 };
+}
+
+// 수정창용 입력칸: 글자 길이에 맞춰 늘어나고, 선택한 글자를 하이라이트할 수 있는 도구줄이 붙음
+function HLTextarea({ value, onChange, placeholder, style }) {
+  const ref = useRef(null);
+  const [showBar, setShowBar] = useState(false);
+  const [hint, setHint] = useState("");
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = el.scrollHeight + "px";
+  }, [value]);
+
+  const run = (mode) => {
+    const el = ref.current;
+    if (!el) return;
+    const res = applyHighlight(value, el.selectionStart, el.selectionEnd, mode);
+    if (!res) {
+      setHint("먼저 글자를 길게 눌러 선택해주세요");
+      setTimeout(() => setHint(""), 2200);
+      return;
+    }
+    setHint("");
+    onChange({ target: { value: res.value } });
+    setTimeout(() => {
+      const t = ref.current;
+      if (!t) return;
+      try { t.focus(); t.setSelectionRange(res.s, res.e); } catch (err) {}
+    }, 0);
+  };
+
+  const barBtn = {
+    background: "#FFF3B0", border: "1px solid #E3C94A", color: COLORS.ink, borderRadius: 14,
+    padding: "6px 12px", fontSize: 13, display: "flex", alignItems: "center", gap: 5,
+  };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <textarea ref={ref} rows={1} value={value} onChange={onChange} placeholder={placeholder}
+        onFocus={() => setShowBar(true)}
+        style={{ ...style, resize: "none", overflow: "hidden", lineHeight: 1.5, fontFamily: "inherit" }} />
+      {showBar && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <button type="button" className="jpfc-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => run("toggle")} style={barBtn}>
+            <Highlighter size={14} /> 하이라이트
+          </button>
+          <button type="button" className="jpfc-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => run("clear")}
+            style={{ ...barBtn, background: "none", border: `1px solid ${COLORS.grid}`, color: COLORS.inkSoft }}>
+            <Eraser size={14} /> 해제
+          </button>
+          <span style={{ fontSize: 12, color: hint ? COLORS.vermillion : COLORS.inkSoft }}>
+            {hint || "글자를 선택하고 누르세요"}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- 전체 검색 (모든 방·덱의 카드를 한 번에 찾기) ----------
+const SearchCtx = createContext(null);
+
+function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+function markTerms(text, terms) {
+  if (!terms.length) return text;
+  const re = new RegExp("(" + terms.map(escapeRe).join("|") + ")", "gi");
+  return text.split(re).map((part, i) =>
+    i % 2 === 1 ? <span key={i} style={{ background: "#FFD54A", borderRadius: 2 }}>{part}</span> : part
+  );
+}
+
+// 디테일 분석처럼 긴 글은 검색어 주변만 잘라서 보여줌
+function snippetAround(text, terms) {
+  const low = text.toLowerCase();
+  let idx = -1;
+  for (const t of terms) { const p = low.indexOf(t); if (p !== -1 && (idx === -1 || p < idx)) idx = p; }
+  if (idx === -1) return "";
+  const start = Math.max(0, idx - 24);
+  const end = Math.min(text.length, idx + 60);
+  return (start > 0 ? "…" : "") + text.slice(start, end).replace(/\n+/g, " ") + (end < text.length ? "…" : "");
+}
+
+function SearchOverlay({ rooms, onClose, onPick }) {
+  const [q, setQ] = useState("");
+  const inputRef = useRef(null);
+  useEffect(() => { const t = setTimeout(() => inputRef.current && inputRef.current.focus(), 50); return () => clearTimeout(t); }, []);
+
+  const terms = useMemo(() => q.trim().toLowerCase().split(/\s+/).filter(Boolean), [q]);
+  const { results, total } = useMemo(() => {
+    if (!terms.length) return { results: [], total: 0 };
+    const out = [];
+    rooms.forEach(r => (r.decks || []).forEach(d => (d.cards || []).forEach((c, i) => {
+      const front = stripHL(c.front), back = stripHL(c.back), detail = stripHL(c.detail);
+      const hay = (front + "\n" + back + "\n" + detail).toLowerCase();
+      if (terms.every(t => hay.includes(t))) {
+        const inMain = terms.every(t => (front + "\n" + back).toLowerCase().includes(t));
+        out.push({ room: r, deck: d, card: c, no: i + 1, front, back, detail, snippet: inMain ? "" : snippetAround(detail, terms) });
+      }
+    })));
+    return { results: out.slice(0, 100), total: out.length };
+  }, [rooms, terms]);
+
+  return (
+    <div onClick={onClose} style={{
+      position: "fixed", inset: 0, background: "rgba(20,20,18,0.5)", zIndex: 80,
+      display: "flex", justifyContent: "center", alignItems: "flex-start",
+      padding: "calc(16px + env(safe-area-inset-top, 0px)) 16px 16px",
+    }}>
+      <div className="jpfc-fade-in" onClick={(e) => e.stopPropagation()} style={{
+        background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 10, width: "100%", maxWidth: 640,
+        maxHeight: "calc(100vh - 40px)", display: "flex", flexDirection: "column",
+        boxShadow: "0 8px 30px rgba(0,0,0,0.25)", overflow: "hidden",
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 14px", borderBottom: `1px solid ${COLORS.grid}` }}>
+          <Search size={20} color={COLORS.indigo} />
+          <input
+            ref={inputRef} value={q} onChange={(e) => setQ(e.target.value)}
+            placeholder="모든 방에서 찾기 (한국어·일본어·발음·디테일)"
+            style={{
+              flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent",
+              fontSize: 17, padding: "8px 0", fontFamily: "'Noto Sans KR', sans-serif", color: COLORS.ink,
+            }}
+          />
+          {q && (
+            <button className="jpfc-btn" onClick={() => { setQ(""); inputRef.current && inputRef.current.focus(); }}
+              style={{ background: "none", color: COLORS.inkSoft, padding: 6 }}><X size={18} /></button>
+          )}
+          <button className="jpfc-btn" onClick={onClose} style={{
+            background: "none", color: COLORS.indigo, fontSize: 15, padding: "8px 6px", fontWeight: 500,
+          }}>닫기</button>
+        </div>
+        <div className="jpfc-scrollbar" style={{ overflowY: "auto", padding: "8px 12px 14px" }}>
+          {!terms.length && (
+            <p style={{ fontSize: 14, color: COLORS.inkSoft, textAlign: "center", padding: "28px 0", margin: 0, lineHeight: 1.7 }}>
+              검색어를 입력하면 모든 방과 덱의 카드에서 찾아요.<br />띄어쓰기로 여러 단어를 함께 찾을 수도 있어요.
+            </p>
+          )}
+          {terms.length > 0 && results.length === 0 && (
+            <p style={{ fontSize: 14, color: COLORS.inkSoft, textAlign: "center", padding: "28px 0", margin: 0 }}>
+              찾는 카드가 없어요.
+            </p>
+          )}
+          {results.length > 0 && (
+            <p style={{ fontSize: 12.5, color: COLORS.inkSoft, margin: "4px 2px 8px" }}>
+              {total}개 찾음{total > results.length ? ` · 앞의 ${results.length}개만 보여요` : ""}
+            </p>
+          )}
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {results.map((r) => (
+              <button key={r.card.id} className="jpfc-btn" onClick={() => onPick(r.room.id, r.deck.id, r.card.id)} style={{
+                textAlign: "left", background: "#fff", border: `1px solid ${COLORS.grid}`, borderRadius: 6,
+                padding: "10px 12px", display: "block", width: "100%",
+              }}>
+                <div style={{ fontSize: 12, color: COLORS.moss, marginBottom: 4 }}>
+                  {r.room.name} › {r.deck.name} · {r.no}번
+                </div>
+                <div style={{ fontSize: 15.5, color: COLORS.ink, whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{markTerms(r.front, terms)}</div>
+                <div className="jpfc-jp" style={{ fontSize: 14.5, color: COLORS.inkSoft, marginTop: 2, whiteSpace: "pre-wrap", lineHeight: 1.5 }}>{markTerms(r.back, terms)}</div>
+                {r.snippet && (
+                  <div style={{ fontSize: 13, color: COLORS.inkSoft, marginTop: 6, paddingTop: 6, borderTop: `1px dashed ${COLORS.grid}`, lineHeight: 1.6 }}>
+                    <span style={{ color: COLORS.indigo }}>디테일 · </span>{markTerms(r.snippet, terms)}
+                  </div>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ---------- fonts ----------
 function useFonts() {
   useEffect(() => {
@@ -383,6 +596,7 @@ function AutoTextarea({ value, onChange, placeholder, style }) {
 }
 
 function Header({ title, onBack, onTitleClick, right, accent }) {
+  const openSearch = useContext(SearchCtx);
   const titleStyle = {
     fontFamily: "'Zen Old Mincho', serif", fontSize: 20, fontWeight: 600,
     color: COLORS.indigoDeep, margin: 0, letterSpacing: "0.02em",
@@ -415,7 +629,17 @@ function Header({ title, onBack, onTitleClick, right, accent }) {
           <h1 style={titleStyle}>{title}</h1>
         )}
       </div>
-      {right}
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, marginLeft: 8 }}>
+        {openSearch && (
+          <button className="jpfc-btn" onClick={openSearch} aria-label="전체 검색" style={{
+            background: "none", border: `1px solid ${COLORS.grid}`, borderRadius: 6, color: COLORS.indigo,
+            width: 44, height: 44, display: "flex", alignItems: "center", justifyContent: "center",
+          }}>
+            <Search size={20} />
+          </button>
+        )}
+        {right}
+      </div>
     </div>
   );
 }
@@ -979,7 +1203,7 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
 }
 
 // ---------- Deck view: card list, import, add ----------
-function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
+function DeckView({ deck, onBack, onUpdateDeck, onStartStudy, focusCardId, focusToken }) {
   const [showImport, setShowImport] = useState(false);
   const [importText, setImportText] = useState("");
   const [importMsg, setImportMsg] = useState(null);
@@ -994,6 +1218,20 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
   const [editDetail, setEditDetail] = useState("");
   const [filterFav, setFilterFav] = useState(false);
   const [detailOpenId, setDetailOpenId] = useState(null);
+  const [flashId, setFlashId] = useState(null);
+
+  // 검색 결과에서 들어오면 해당 카드로 스크롤 + 잠깐 강조
+  useEffect(() => {
+    if (!focusCardId) return;
+    setFilterFav(false);
+    setFlashId(focusCardId);
+    const t1 = setTimeout(() => {
+      const el = itemRefs.current[focusCardId];
+      if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 120);
+    const t2 = setTimeout(() => setFlashId(null), 2600);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [focusCardId, focusToken]);
 
   // ---- 드래그로 카드 순서 바꾸기 ----
   const [orderIds, setOrderIds] = useState(deck.cards.map(c => c.id));
@@ -1218,12 +1456,12 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
               <span style={{ fontSize: 17, fontWeight: 600, color: COLORS.indigoDeep }}>카드 추가</span>
               <button className="jpfc-btn" onClick={() => setAdding(false)} style={{ background: "none", color: COLORS.inkSoft, padding: 4 }}><X size={22} /></button>
             </div>
-            <AutoTextarea value={newFront} onChange={(e) => setNewFront(e.target.value)} placeholder="앞면 · 한국어 뜻 (예: 안녕하세요)"
+            <HLTextarea value={newFront} onChange={(e) => setNewFront(e.target.value)} placeholder="앞면 · 한국어 뜻 (예: 안녕하세요)"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
-            <AutoTextarea value={newBack} onChange={(e) => setNewBack(e.target.value)} placeholder="뒷면 · 일본어+발음 (예: こんにちは / 콘니치와)"
+            <HLTextarea value={newBack} onChange={(e) => setNewBack(e.target.value)} placeholder="뒷면 · 일본어+발음 (예: こんにちは / 콘니치와)"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none" }} />
-            <textarea value={newDetail} onChange={(e) => setNewDetail(e.target.value)} placeholder="디테일 분석 (선택, 예: 문법·뉘앙스 설명)" rows={2}
-              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none", resize: "vertical", fontFamily: "'Noto Sans KR', sans-serif" }} />
+            <HLTextarea value={newDetail} onChange={(e) => setNewDetail(e.target.value)} placeholder="디테일 분석 (선택, 예: 문법·뉘앙스 설명)"
+              style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 8, fontSize: 13, outline: "none", minHeight: 64 }} />
             <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, padding: "2px 0" }}>
               <span style={{ fontSize: 14, color: COLORS.inkSoft }}>넣을 위치</span>
               <input
@@ -1311,18 +1549,21 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
             <div key={c.id}
               ref={(el) => { itemRefs.current[c.id] = el; }}
               style={{
-                background: "#FBF9F4", border: `1px solid ${COLORS.grid}`, borderRadius: 4, padding: "10px 12px",
+                background: flashId === c.id ? "#FFF6D6" : "#FBF9F4",
+                border: flashId === c.id ? `2px solid ${COLORS.vermillion}` : `1px solid ${COLORS.grid}`,
+                borderRadius: 4, padding: flashId === c.id ? "9px 11px" : "10px 12px",
+                transition: "background .4s ease",
                 position: "relative",
                 boxShadow: dragId === c.id ? "0 6px 18px rgba(43,43,40,0.22)" : "none",
                 opacity: dragId === c.id ? 0.95 : 1, zIndex: dragId === c.id ? 5 : 1,
               }}>
               {editingId === c.id ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <AutoTextarea value={editFront} onChange={(e) => setEditFront(e.target.value)} placeholder="앞면 · 한국어 뜻"
+                  <HLTextarea value={editFront} onChange={(e) => setEditFront(e.target.value)} placeholder="앞면 · 한국어 뜻"
                     style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 6, fontSize: 13, outline: "none" }} />
-                  <AutoTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
+                  <HLTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
                     style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 6, fontSize: 13, outline: "none" }} />
-                  <AutoTextarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)"
+                  <HLTextarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)"
                     style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 13.5, outline: "none", minHeight: 220 }} />
                   <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <button className="jpfc-btn" onClick={() => setEditingId(null)} style={{ background: "none", color: COLORS.inkSoft, fontSize: 12, padding: "5px 8px" }}>취소</button>
@@ -1358,8 +1599,8 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                     )}
                     </div>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontSize: 16, color: COLORS.ink, whiteSpace: "pre-wrap" }}>{c.front}</div>
-                      <div className="jpfc-jp" style={{ fontSize: 15, color: COLORS.inkSoft, marginTop: 3, whiteSpace: "pre-wrap" }}>{c.back}</div>
+                      <div style={{ fontSize: 16, color: COLORS.ink, whiteSpace: "pre-wrap" }}>{renderHL(c.front)}</div>
+                      <div className="jpfc-jp" style={{ fontSize: 15, color: COLORS.inkSoft, marginTop: 3, whiteSpace: "pre-wrap" }}>{renderHL(c.back)}</div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, gap: 2 }}>
                       {c.known >= 2 && <span className="jpfc-jp" style={{ color: COLORS.vermillion, fontSize: 12 }}>済</span>}
@@ -1380,7 +1621,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy }) {
                       marginTop: 8, padding: "8px 10px", background: COLORS.paperDim,
                       borderRadius: 3, fontSize: 15, color: COLORS.ink, lineHeight: 1.7, whiteSpace: "pre-wrap",
                     }}>
-                      {c.detail ? c.detail : <span style={{ color: COLORS.inkSoft }}>디테일 분석이 없어요.</span>}
+                      {c.detail ? renderHL(c.detail) : <span style={{ color: COLORS.inkSoft }}>디테일 분석이 없어요.</span>}
                     </div>
                   )}
                 </>
@@ -1573,11 +1814,11 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
             }}>
               <span
                 style={{
-                  fontSize: fitFontSize(current.front, { max: 28, min: 18, base: 14 }),
+                  fontSize: fitFontSize(stripHL(current.front), { max: 28, min: 18, base: 14 }),
                   lineHeight: 1.55, textAlign: "center", color: COLORS.ink, fontWeight: 500,
                   wordBreak: "keep-all", whiteSpace: "pre-wrap",
                 }}
-              >{current.front}</span>
+              >{renderHL(current.front)}</span>
               {current.known >= 2 && (
                 <div className="jpfc-jp jpfc-stamp" style={{
                   position: "absolute", top: 12, right: 14, fontSize: 15, color: COLORS.vermillion,
@@ -1597,11 +1838,11 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
               <span
                 className="jpfc-jp"
                 style={{
-                  fontSize: fitFontSize(current.back, { max: 30, min: 18, base: 16 }),
+                  fontSize: fitFontSize(stripHL(current.back), { max: 30, min: 18, base: 16 }),
                   lineHeight: 1.55, textAlign: "center",
                   wordBreak: "keep-all", whiteSpace: "pre-wrap",
                 }}
-              >{current.back}</span>
+              >{renderHL(current.back)}</span>
               <button
                 className="jpfc-btn"
                 onClick={(e) => { e.stopPropagation(); setShowDetail(true); }}
@@ -1644,7 +1885,7 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
                 </button>
               </div>
               <p style={{ fontSize: 17, lineHeight: 1.75, color: COLORS.ink, margin: 0, whiteSpace: "pre-wrap" }}>
-                {current.detail ? current.detail : <span style={{ color: COLORS.inkSoft }}>디테일 분석이 없어요.</span>}
+                {current.detail ? renderHL(current.detail) : <span style={{ color: COLORS.inkSoft }}>디테일 분석이 없어요.</span>}
               </p>
             </div>
           </div>
@@ -1698,11 +1939,11 @@ function StudyView({ deck, onBack, onUpdateDeck, favOnly }) {
                 <X size={22} />
               </button>
             </div>
-            <AutoTextarea value={editFront} onChange={(e) => setEditFront(e.target.value)} placeholder="앞면 · 한국어 뜻"
+            <HLTextarea value={editFront} onChange={(e) => setEditFront(e.target.value)} placeholder="앞면 · 한국어 뜻"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 16, outline: "none" }} />
-            <AutoTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
+            <HLTextarea value={editBack} onChange={(e) => setEditBack(e.target.value)} placeholder="뒷면 · 일본어+발음"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 16, outline: "none" }} />
-            <AutoTextarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)"
+            <HLTextarea value={editDetail} onChange={(e) => setEditDetail(e.target.value)} placeholder="디테일 분석 (선택)"
               style={{ border: `1px solid ${COLORS.grid}`, borderRadius: 3, padding: 10, fontSize: 15, outline: "none", minHeight: 200 }} />
             <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 4 }}>
               <button className="jpfc-btn" onClick={() => setEditing(false)} style={{
@@ -1732,6 +1973,7 @@ export default function App() {
   const [syncCfg, setSyncCfg] = useState(() => loadSyncConfig());
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState(null);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -1878,8 +2120,14 @@ export default function App() {
   const activeRoom = view.roomId ? rooms.find(r => r.id === view.roomId) : null;
   const activeDeck = activeRoom && view.deckId ? activeRoom.decks.find(d => d.id === view.deckId) : null;
 
+  const openSearch = () => setSearchOpen(true);
+  const pickSearchResult = (roomId, deckId, cardId) => {
+    setSearchOpen(false);
+    setView({ name: "deck", roomId, deckId, focusCardId: cardId, focusToken: Date.now() });
+  };
+
   return (
-    <>
+    <SearchCtx.Provider value={openSearch}>
       <style>{globalCSS}</style>
       {view.name === "rooms" && (
         <RoomsView
@@ -1916,6 +2164,8 @@ export default function App() {
           onBack={() => setView({ name: "home", roomId: activeRoom.id })}
           onUpdateDeck={(updated) => updateDeck(activeRoom.id, updated)}
           onStartStudy={(id, favOnly) => setView({ name: "study", roomId: activeRoom.id, deckId: id, favOnly: !!favOnly })}
+          focusCardId={view.focusCardId}
+          focusToken={view.focusToken}
         />
       )}
       {view.name === "study" && activeRoom && activeDeck && (
@@ -1956,7 +2206,10 @@ export default function App() {
           </button>
         </div>
       )}
-    </>
+      {searchOpen && (
+        <SearchOverlay rooms={rooms} onClose={() => setSearchOpen(false)} onPick={pickSearchResult} />
+      )}
+    </SearchCtx.Provider>
   );
 }
 
