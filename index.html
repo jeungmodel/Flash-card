@@ -798,6 +798,7 @@ function SyncPanel({ syncCfg, onSaveConfig, onClearConfig, onManualSync, syncing
 
 function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom, onExportBackup, onImportBackup, syncCfg, onSaveSyncConfig, onClearSyncConfig, onManualSync, syncing, syncStatus }) {
   const [creating, setCreating] = useState(false);
+  useEffect(() => { if (creating) window.scrollTo(0, 0); }, [creating]);
   const [name, setName] = useState("");
   const [confirmRoom, setConfirmRoom] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
@@ -886,6 +887,31 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom
           </div>
         )}
 
+        {creating && (
+          <div className="jpfc-fade-in" style={{
+            marginBottom: 14, background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`,
+            borderRadius: 4, padding: 12, display: "flex", gap: 8,
+          }}>
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setCreating(false); }}
+              placeholder="예: 日本語, English, 중국어..."
+              style={{
+                flex: 1, minWidth: 0, border: "none", background: "none", outline: "none",
+                fontSize: 17, color: COLORS.ink, fontFamily: "'Noto Sans KR', sans-serif",
+              }}
+            />
+            <button className="jpfc-btn" onClick={submit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 10px" }}>
+              <Check size={16} />
+            </button>
+            <button className="jpfc-btn" onClick={() => setCreating(false)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {rooms.map((r) => {
             const deckCount = r.decks.length;
@@ -943,30 +969,7 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom
           })}
         </div>
 
-        {creating ? (
-          <div className="jpfc-fade-in" style={{
-            marginTop: 14, background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`,
-            borderRadius: 4, padding: 12, display: "flex", gap: 8,
-          }}>
-            <input
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setCreating(false); }}
-              placeholder="예: 日本語, English, 중국어..."
-              style={{
-                flex: 1, border: "none", background: "none", outline: "none",
-                fontSize: 14, color: COLORS.ink, fontFamily: "'Noto Sans KR', sans-serif",
-              }}
-            />
-            <button className="jpfc-btn" onClick={submit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 10px" }}>
-              <Check size={16} />
-            </button>
-            <button className="jpfc-btn" onClick={() => setCreating(false)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}>
-              <X size={16} />
-            </button>
-          </div>
-        ) : (
+        {!creating && (
           <button className="jpfc-btn" onClick={() => setCreating(true)} style={{
             marginTop: 14, width: "100%", background: "none", border: `1px dashed ${COLORS.indigo}88`,
             borderRadius: 4, padding: "13px", color: COLORS.indigo, fontSize: 14,
@@ -993,6 +996,7 @@ function RoomsView({ rooms, onOpenRoom, onCreateRoom, onDeleteRoom, onRenameRoom
 // ---------- Home: deck list within a room ----------
 function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck, onRenameDeck, onReorderDecks }) {
   const [creating, setCreating] = useState(false);
+  useEffect(() => { if (creating) window.scrollTo(0, 0); }, [creating]);
   const [name, setName] = useState("");
   const [confirmDeck, setConfirmDeck] = useState(null);
   const [renamingId, setRenamingId] = useState(null);
@@ -1096,6 +1100,31 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
           </div>
         )}
 
+        {creating && (
+          <div className="jpfc-fade-in" style={{
+            marginBottom: 14, background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`,
+            borderRadius: 4, padding: 12, display: "flex", gap: 8,
+          }}>
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setCreating(false); }}
+              placeholder="예: 1과 단어, 여행 회화..."
+              style={{
+                flex: 1, minWidth: 0, border: "none", background: "none", outline: "none",
+                fontSize: 17, color: COLORS.ink, fontFamily: "'Noto Sans KR', sans-serif",
+              }}
+            />
+            <button className="jpfc-btn" onClick={submit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 10px" }}>
+              <Check size={16} />
+            </button>
+            <button className="jpfc-btn" onClick={() => setCreating(false)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {orderedDecks.map((d) => {
             const masteredCount = d.cards.filter(c => c.known >= 2).length;
@@ -1181,30 +1210,7 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
           })}
         </div>
 
-        {creating ? (
-          <div className="jpfc-fade-in" style={{
-            marginTop: 14, background: "#FBF9F4", border: `1px solid ${COLORS.indigo}`,
-            borderRadius: 4, padding: 12, display: "flex", gap: 8,
-          }}>
-            <input
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setCreating(false); }}
-              placeholder="예: 1과 단어, 여행 회화..."
-              style={{
-                flex: 1, border: "none", background: "none", outline: "none",
-                fontSize: 14, color: COLORS.ink, fontFamily: "'Noto Sans KR', sans-serif",
-              }}
-            />
-            <button className="jpfc-btn" onClick={submit} style={{ background: COLORS.indigo, color: "#fff", borderRadius: 3, padding: "6px 10px" }}>
-              <Check size={16} />
-            </button>
-            <button className="jpfc-btn" onClick={() => setCreating(false)} style={{ background: "none", color: COLORS.inkSoft, padding: "6px" }}>
-              <X size={16} />
-            </button>
-          </div>
-        ) : (
+        {!creating && (
           <button className="jpfc-btn" onClick={() => setCreating(true)} style={{
             marginTop: 14, width: "100%", background: "none", border: `1px dashed ${COLORS.indigo}88`,
             borderRadius: 4, padding: "13px", color: COLORS.indigo, fontSize: 14,
