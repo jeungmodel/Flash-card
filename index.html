@@ -1236,6 +1236,7 @@ function HomeView({ room, decks, onBack, onOpenDeck, onCreateDeck, onDeleteDeck,
 // ---------- Deck view: card list, import, add ----------
 function DeckView({ deck, onBack, onUpdateDeck, onStartStudy, focusCardId, focusToken }) {
   const [showImport, setShowImport] = useState(false);
+  const [confirmCardId, setConfirmCardId] = useState(null);
   const [importText, setImportText] = useState("");
   const [importMsg, setImportMsg] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -1643,7 +1644,7 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy, focusCardId, focus
                           <Info size={14} />
                         </button>
                         <button className="jpfc-btn" onClick={() => startEdit(c)} style={{ background: "none", color: COLORS.inkSoft, padding: 5 }}><Pencil size={13} /></button>
-                        <button className="jpfc-btn" onClick={() => deleteCard(c.id)} style={{ background: "none", color: COLORS.grid, padding: 5 }}><Trash2 size={13} /></button>
+                        <button className="jpfc-btn" onClick={() => setConfirmCardId(c.id)} style={{ background: "none", color: COLORS.grid, padding: 5 }}><Trash2 size={13} /></button>
                       </div>
                     </div>
                   </div>
@@ -1662,6 +1663,14 @@ function DeckView({ deck, onBack, onUpdateDeck, onStartStudy, focusCardId, focus
           })}
         </div>
       </div>
+      {confirmCardId && (
+        <ConfirmDialog
+          title="이 카드를 삭제할까요?"
+          message="삭제하면 되돌릴 수 없어요."
+          onCancel={() => setConfirmCardId(null)}
+          onConfirm={() => { deleteCard(confirmCardId); setConfirmCardId(null); }}
+        />
+      )}
     </div>
   );
 }
